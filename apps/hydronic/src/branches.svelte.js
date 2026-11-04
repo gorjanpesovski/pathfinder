@@ -1,9 +1,10 @@
-import { isBranch, branchDefaults, ownedPipes, rebuildBranch, legSpan, keepLegDistances } from "@pathfinder/diagram/branch.js";
+import { isBranch, branchDefaults, branchParams, ownedPipes, rebuildBranch, legSpan, keepLegDistances } from "@pathfinder/diagram/branch.js";
 import { readoutSpec, readoutScaleOf } from "@pathfinder/diagram/readout.js";
 import { isElectricType, HYDRONIC_ELEMENTS } from "@pathfinder/diagram/elements.js";
 import { nextElectricName } from "@pathfinder/diagram/electric/symbols.js";
 import { pruneDangling, isFreeEnd, endpointPose } from "@pathfinder/diagram/route.js";
 import { dragPointer } from "@pathfinder/core/tools/move.js";
+import { cleanName } from "./io/patterns.js";
 
 export function createBranches(ctx){
   function scaleBranchFittings({ entries }, factor){
@@ -34,25 +35,138 @@ export function createBranches(ctx){
       if (!isBranch(element)) continue;
       element.params = { ...branchDefaults(), ...$state.snapshot(element.params ?? {}), [name]: value };
       refreshBranch(element);
+      if (name === "branch_type") setIoBranchType(ioBranchOf(element), value);
     }
   }
 
-  function refreshBranch(element){
-    const owned = ownedPipes(ctx.shapes, element.id);
-    if (!owned.length) return;
+  function withRebuilt(shapes, element){
+    const owned = ownedPipes(shapes, element.id);
+    if (!owned.length) return shapes;
     const rebuilt = rebuildBranch($state.snapshot(element), $state.snapshot(owned), () => ctx.nextId++);
     const keep = new Set(rebuilt.map((pipe) => pipe.id));
     const updates = new Map(rebuilt.map((pipe) => [pipe.id, pipe]));
     const next = [];
-    for (const shape of ctx.shapes) {
+    for (const shape of shapes) {
       if (shape.kind === "pipe" && shape.branchOf === element.id) {
         if (keep.has(shape.id)) next.push(updates.get(shape.id));
         continue;
       }
       next.push(shape);
     }
-    for (const pipe of rebuilt) if (!ctx.shapes.some((shape) => shape.id === pipe.id)) next.push(pipe);
-    ctx.shapes = pruneDangling(next);
+    for (const pipe of rebuilt) if (!shapes.some((shape) => shape.id === pipe.id)) next.push(pipe);
+    return pruneDangling(next);
+  }
+
+  function refreshBranch(element){
+    ctx.shapes = withRebuilt(ctx.shapes, element);
+  }
+
+  function ioBranchOf(shape){
+    return shape.ioBranch ?? shape.id;
+  }
+
+  function hydronicPages(){
+    const set = ctx.pageSets.hydronic;
+    if (!set) return [{ key: "hydronic", current: ctx.app === "hydronic" }];
+    return set.list.map((page) => ({ key: `hydronic:${page.id}`, current: ctx.app === "hydronic" && page.id === set.active }));
+  }
+
+  function pageList(page){
+    return page.current ? ctx.shapes : ctx.documents[page.key]?.shapes ?? [];
+  }
+
+  function drawnBranchIds(){
+    return new Set(hydronicPages().flatMap((page) => pageList(page).filter(isBranch).map(ioBranchOf)));
+  }
+
+  function syncIoBranches(){
+    const known = new Set(ctx.ioBranchList.map((branch) => branch.id));
+    const names = new Set(ctx.ioBranchList.map((branch) => branch.name));
+    const added = [];
+    let index = 0;
+    for (const page of hydronicPages()) {
+      for (const shape of pageList(page)) {
+        if (!isBranch(shape)) continue;
+        index += 1;
+        const id = ioBranchOf(shape);
+        if (known.has(id)) continue;
+        known.add(id);
+        const wanted = cleanName(shape.name) || `Branch_${index}`;
+        let name = wanted;
+        for (let count = 2; names.has(name); count += 1) name = `${wanted}_${count}`;
+        names.add(name);
+        added.push({ id, name, type: branchParams(shape).branch_type, valve: true });
+      }
+    }
+    if (added.length) ctx.ioBranchList = [...ctx.ioBranchList, ...added];
+  }
+
+  function newIoBranchId(){
+    return `br-${crypto.randomUUID().slice(0, 8)}`;
+  }
+
+  function addIoBranch(){
+    const taken = new Set(ctx.ioBranchList.map((branch) => branch.name));
+    let index = ctx.ioBranchList.length + 1;
+    while (taken.has(`Branch_${index}`)) index += 1;
+    const branch = { id: newIoBranchId(), name: `Branch_${index}`, type: "Heating", valve: true };
+    ctx.ioBranchList = [...ctx.ioBranchList, branch];
+    return branch;
+  }
+
+  function updateIoBranch(id, patch){
+    const branch = ctx.ioBranchList.find((entry) => entry.id === id);
+    if (!branch) return;
+    if (patch.type !== undefined && patch.type !== branch.type) setIoBranchType(id, patch.type);
+    const { type, ...rest } = patch;
+    Object.assign(branch, rest);
+  }
+
+  function removeIoBranch(id){
+    if (drawnBranchIds().has(id)) return false;
+    ctx.ioBranchList = ctx.ioBranchList.filter((branch) => branch.id !== id);
+    for (const entry of [...ctx.ioPoints, ...ctx.ioOthers]) if (entry.branch === id) entry.branch = null;
+    return true;
+  }
+
+  function setIoBranchType(id, type){
+    const branch = ctx.ioBranchList.find((entry) => entry.id === id);
+    if (branch) branch.type = type;
+    for (const page of hydronicPages()) {
+      const matches = pageList(page).filter((shape) => isBranch(shape) && ioBranchOf(shape) === id && branchParams(shape).branch_type !== type);
+      if (!matches.length) continue;
+      if (page.current) {
+        for (const element of matches) {
+          element.params = { ...branchDefaults(), ...$state.snapshot(element.params ?? {}), branch_type: type };
+          refreshBranch(element);
+        }
+        continue;
+      }
+      const doc = ctx.documents[page.key];
+      let list = doc.shapes;
+      for (const element of matches) {
+        const next = { ...element, params: { ...branchDefaults(), ...(element.params ?? {}), branch_type: type } };
+        list = withRebuilt(list.map((shape) => shape === element ? next : shape), next);
+      }
+      doc.shapes = list;
+    }
+  }
+
+  function linkBranch(value){
+    for (const element of ctx.selectedElements()) {
+      if (!isBranch(element)) continue;
+      let target = ctx.ioBranchList.find((entry) => entry.id === value);
+      if (value === "new") {
+        target = { id: newIoBranchId(), name: cleanName(element.name) || "Branch", type: branchParams(element).branch_type, valve: true };
+        ctx.ioBranchList = [...ctx.ioBranchList, target];
+      }
+      if (!target) continue;
+      element.ioBranch = target.id;
+      if (branchParams(element).branch_type !== target.type) {
+        element.params = { ...branchDefaults(), ...$state.snapshot(element.params ?? {}), branch_type: target.type };
+        refreshBranch(element);
+      }
+    }
   }
 
   function beginLegDrag(event, pipe, end){
@@ -81,5 +195,5 @@ export function createBranches(ctx){
     });
   }
 
-  return { scaleBranchFittings, setBranchName, setBranchParam, refreshBranch, beginLegDrag };
+  return { scaleBranchFittings, setBranchName, setBranchParam, refreshBranch, beginLegDrag, ioBranchOf, drawnBranchIds, syncIoBranches, addIoBranch, updateIoBranch, removeIoBranch, linkBranch };
 }

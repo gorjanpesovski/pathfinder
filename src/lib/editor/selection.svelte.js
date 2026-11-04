@@ -26,6 +26,7 @@ export function createSelection(ctx){
     ctx.selectedParts = [];
     ctx.selectedFitting = null;
     ctx.extraFittings = [];
+    ctx.selectedLabels = [];
   }
 
   function clearShapeSubSelection(){
@@ -57,6 +58,22 @@ export function createSelection(ctx){
     ctx.selectedIds = [...ctx.selectionIds, ...members.filter((entry) => !ctx.selectionIds.includes(entry))];
     ctx.selectedId = id;
     return true;
+  }
+
+  function alikeKey(shape){
+    if (shape.kind === "equipment") return `equipment:${shape.type}`;
+    if (shape.kind === "pipe") return `pipe:${shape.medium ?? ""}`;
+    return shape.kind;
+  }
+
+  function selectAlike(shape){
+    const key = alikeKey(shape);
+    const ids = ctx.shapes.filter((entry) => entry === shape || (!entry.locked && entry.branchOf === undefined && alikeKey(entry) === key)).map((entry) => entry.id);
+    ctx.selectedParts = [];
+    ctx.selectedIds = ids;
+    ctx.selectedId = shape.id;
+    clearSubSelection();
+    ctx.showFileNotice(`Selected ${ids.length} matching element${ids.length === 1 ? "" : "s"}`);
   }
 
   function selectionUnits(){
@@ -165,17 +182,30 @@ export function createSelection(ctx){
     ctx.draft = null;
     ctx.pipeDraft = null;
     if (ctx.tool !== "select") return;
+    const at = ctx.toCanvas(event);
+    const split = at ? ctx.splitTargetAt(at) : null;
+    const menu = { x: event.clientX, y: event.clientY, ...(split ? { split } : {}) };
+    if (ctx.selectedLabels.length) {
+      ctx.arrangeMenu = { ...menu, mode: "labels" };
+      return;
+    }
     const node = event.target.closest?.("[data-shape-id]");
     const fittingId = node?.dataset.fittingId ?? node?.dataset.readoutId;
     if (fittingId !== undefined) {
-      if (ctx.fittingGroup.length < 2 || !ctx.fittingGroup.some((entry) => entry.fitting.id === Number(fittingId))) return;
-      ctx.arrangeMenu = { x: event.clientX, y: event.clientY, mode: "fittings" };
+      if (ctx.fittingGroup.length < 2 || !ctx.fittingGroup.some((entry) => entry.fitting.id === Number(fittingId))) {
+        if (split) ctx.arrangeMenu = { ...menu, mode: "split" };
+        return;
+      }
+      ctx.arrangeMenu = { ...menu, mode: "fittings" };
       return;
     }
     const id = node && !ctx.partGroup.length ? Number(node.dataset.shapeId) : null;
     if (id !== null && !ctx.selectionIds.includes(id)) selectShape(id);
-    if (!ctx.selectionIds.length && !ctx.partGroup.length) return;
-    ctx.arrangeMenu = { x: event.clientX, y: event.clientY, mode: ctx.selectionIds.length ? "shapes" : "parts" };
+    if (!ctx.selectionIds.length && !ctx.partGroup.length) {
+      if (split) ctx.arrangeMenu = { ...menu, mode: "split" };
+      return;
+    }
+    ctx.arrangeMenu = { ...menu, mode: ctx.selectionIds.length ? "shapes" : "parts" };
   }
 
   function deleteSelection(){
@@ -216,6 +246,10 @@ export function createSelection(ctx){
   }
 
   function alignSelection(mode){
+    if (ctx.selectedLabels.length) {
+      ctx.alignLabels(mode);
+      return;
+    }
     if (ctx.partGroup.length >= 1) {
       ctx.alignParts(mode);
       return;
@@ -271,6 +305,10 @@ export function createSelection(ctx){
   }
 
   function distributeSelection(axis){
+    if (ctx.selectedLabels.length) {
+      ctx.distributeLabels(axis);
+      return;
+    }
     if (ctx.partGroup.length >= 3) {
       ctx.distributeParts(axis);
       return;
@@ -323,5 +361,5 @@ export function createSelection(ctx){
     if (ctx.selectedId === id) ctx.selectedId = null;
   }
 
-  return { shapeById, sameKey, toggleKey, clearSubSelection, clearShapeSubSelection, withGroups, selectShape, selectionUnits, memberBox, unitBox, groupSelection, ungroupSelection, selectAll, commonValue, moveInList, reorderSelection, stackSelection, openArrange, deleteSelection, movePointsTo, moveShapesBy, pointBoxes, shiftPoints, alignSelection, moveUnitsBy, mixedMembers, applyMixed, alignMixed, distributeMixed, distributeSelection, lockSelection, pickTool, deleteSelected, removeShape };
+  return { shapeById, sameKey, toggleKey, clearSubSelection, clearShapeSubSelection, withGroups, selectShape, selectAlike, selectionUnits, memberBox, unitBox, groupSelection, ungroupSelection, selectAll, commonValue, moveInList, reorderSelection, stackSelection, openArrange, deleteSelection, movePointsTo, moveShapesBy, pointBoxes, shiftPoints, alignSelection, moveUnitsBy, mixedMembers, applyMixed, alignMixed, distributeMixed, distributeSelection, lockSelection, pickTool, deleteSelected, removeShape };
 }

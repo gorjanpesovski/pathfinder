@@ -14,6 +14,9 @@ export const TEXT_DEFAULTS = {
 
 export const TEXT_LINE = 1.25;
 
+const ASCENT = 0.927;
+const DESCENT = 0.244;
+
 export const TEXT_ALIGNS = ["left", "center", "right"];
 
 const RUN_KEYS = ["bold", "italic", "underline", "size", "color"];
@@ -104,7 +107,8 @@ export function layoutText(shape){
   }
   let top = 0;
   const lines = rows.map((row) => {
-    const entry = { ...row, top, baseline: top + row.size * 0.8, advance: row.size * factor };
+    const advance = row.size * factor;
+    const entry = { ...row, top, baseline: top + (advance + row.size * (ASCENT - DESCENT)) / 2, advance };
     top += entry.advance;
     return entry;
   });

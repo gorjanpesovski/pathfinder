@@ -9,12 +9,18 @@ import { tankParts } from "./tank.js";
 import { elementLabel, hasNameLabel, labelBox, textWidth } from "./label.js";
 import { fittingLabel, namePlaces, showsName } from "./fittingLabel.js";
 import { nodePath } from "./variables.js";
+import { panelStyle } from "./panel.js";
+import { VALVE_POSITIONS } from "./flow.js";
 import { fittingPose, fittingSize, pipeDecorations, pipeWidthOf } from "./geometry.js";
 import { electricSvg } from "./electric/symbols.js";
 import { location } from "./electric/sheet.js";
 
 const INK = "#1E293B";
-const LABEL_FORMATS = ["app", "pgd"];
+
+function valveArgs(fitting){
+  if (fitting.type !== "threeWayValve" || !fitting.positions) return {};
+  return Object.fromEntries(VALVE_POSITIONS.filter((position) => fitting.positions[position.id] !== undefined).map((position) => [`${position.id}_Value`, fitting.positions[position.id]]));
+}
 
 function withBase(args, prefix, name){
   const base = nodePath(prefix, name);
@@ -26,7 +32,12 @@ function elementArgs(element, prefix){
   if (spec?.device) return deviceArgs(element);
   if (spec?.generic) return withBase({ name: element.name ?? "", font_size: genericFont(element) }, prefix, element.variable);
   if (spec?.electric) return {};
-  return withBase((spec?.params ?? []).includes("name") && element.name ? { name: element.name } : {}, prefix, element.variable);
+  const args = withBase({}, prefix, element.variable);
+  for (const address of spec?.addresses ?? []) {
+    const path = nodePath(prefix, element.addressVariables?.[address.id]);
+    if (path) args[address.id] = path;
+  }
+  return args;
 }
 
 export function genericFont(element){
@@ -171,12 +182,18 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
     .map((pipe) => ({ pipe, route: routes.get(pipe.id) }));
   const equipment = shapes.filter((shape) => shape.kind === "equipment" && HYDRONIC_ELEMENTS[shape.type]);
   const bars = equipment.filter((element) => HYDRONIC_ELEMENTS[element.type].bar);
-  const solids = equipment.filter((element) => !HYDRONIC_ELEMENTS[element.type].bar);
+  const solids = equipment.filter((element) => !HYDRONIC_ELEMENTS[element.type].bar && !HYDRONIC_ELEMENTS[element.type].panel);
   const { crossings: allCrossings, junctions, arrows } = pipeDecorations(pipes, style, bars);
   const electricPipes = new Set(pipes.filter(({ pipe }) => mediumOf(pipe.medium).electric).map(({ pipe }) => pipe.id));
   const crossings = allCrossings.filter((crossing) => !electricPipes.has(crossing.upper) && !electricPipes.has(crossing.lower));
   const refsOf = relayRefs(equipment, options.paper ?? style.paper);
   const items = [];
+
+  for (const element of equipment.filter((entry) => HYDRONIC_ELEMENTS[entry.type].panel)) {
+    const upright = uprightSize(element);
+    items.push({ kind: "panel", id: `${element.type}_${element.id}`, elementId: element.id, type: element.type, cx: element.x + element.width / 2, cy: element.y + element.height / 2,
+      width: upright.width, height: upright.height, rotation: rotationOf(element), style: panelStyle(element) });
+  }
 
   for (const { pipe, route } of pipes) {
     crossings.filter((crossing) => crossing.upper === pipe.id).forEach((crossing, index) => {
@@ -212,7 +229,6 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
 
   barGaps(pipes.filter(({ pipe }) => !mediumOf(pipe.medium).network && !mediumOf(pipe.medium).electric), bars, style).forEach((entry, index) => {
     const id = `bar_${entry.barId}_gap_${index + 1}`;
-    items.push({ kind: "gap", id, owner: entry.pipe.id, x: entry.x, y: entry.y, width: entry.width, height: entry.height });
     items.push({ kind: "pipe", id: `${id}_pipe`, pipeId: entry.pipe.id, points: entry.line, color: mediumOf(entry.pipe.medium).color, width: pipeWidthOf(entry.pipe, style), dash: false, dashArray: null, overlay: true });
   });
 
@@ -233,12 +249,13 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
       rotation: rotationOf(element),
       mirror: element.mirror?.x || element.mirror?.y ? { x: !!element.mirror.x, y: !!element.mirror.y } : null,
       args: elementArgs(element, style.nodePrefix),
-      variable: element.variable ?? null
+      variable: element.variable ?? null,
+      variables: Object.values(element.addressVariables ?? {}).filter(Boolean)
     };
     const spec = HYDRONIC_ELEMENTS[element.type];
     items.push(spec.electric ? { kind: "electric", ...base, svg: electricSvg(element, refsOf(element)) }
       : spec.branch ? { kind: "branch", ...base, element, parts: branchHeaderParts(element) }
-      : spec.generic ? { kind: "generic", ...base, x: element.x, y: element.y, name: element.name ?? "", fontSize: genericFont(element) }
+      : spec.generic ? { kind: "generic", ...base, x: element.x, y: element.y, name: element.name ?? "", fontSize: genericFont(element), plain: element.exportAs === "plain" }
       : spec.device ? { kind: "device", ...base, device: spec.device, x: element.x, y: element.y, name: element.name ?? "", address: base.args.ip ?? "" }
       : { kind: "icon", ...base });
   }
@@ -258,7 +275,7 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
     items.push({
       kind: "label", id: `${element.type}_${element.id}_name`, text: element.name, x: label.x, y: label.y, size: label.size, anchor: label.anchor, color: INK,
       box: labelBox(label, width),
-      ref: { elementId: element.id }, formats: LABEL_FORMATS
+      ref: { elementId: element.id }
     });
   }
 
@@ -267,7 +284,7 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
       if (!HYDRONIC_ELEMENTS[fitting.type]) continue;
       const pose = fittingPose(route, fitting);
       const size = fittingSize(fitting);
-      items.push({ kind: "icon", id: `${fitting.type}_${fitting.id}`, pipeId: pipe.id, fittingId: fitting.id, type: fitting.type, cx: pose.x, cy: pose.y, width: size.width, height: size.height, rotation: pose.rotation, args: withBase({}, style.nodePrefix, fitting.variable), variable: fitting.variable ?? null });
+      items.push({ kind: "icon", id: `${fitting.type}_${fitting.id}`, pipeId: pipe.id, fittingId: fitting.id, type: fitting.type, cx: pose.x, cy: pose.y, width: size.width, height: size.height, rotation: pose.rotation, args: withBase(valveArgs(fitting), style.nodePrefix, fitting.variable), variable: fitting.variable ?? null });
     }
   }
 
@@ -281,7 +298,7 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
       items.push({
         kind: "label", id: `${fitting.type}_${fitting.id}_name`, text: fitting.name, x: label.x, y: label.y, size: label.size, anchor: label.anchor, color: INK,
         box: labelBox(label, width),
-        ref: { pipeId: pipe.id, fittingId: fitting.id }, formats: LABEL_FORMATS
+        ref: { pipeId: pipe.id, fittingId: fitting.id }
       });
     }
   }
@@ -294,7 +311,7 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
     .filter(({ pipe }) => mediumOf(pipe.medium).network)
     .map(({ pipe, route }) => ({ pipe, points: touchRoute(route, pipe, byId), width: pipeWidthOf(pipe, style) }));
   const obstacles = network.flatMap((entry) => segmentsOf(entry.points).map((segment) => ({ ...segment, width: entry.width })));
-  const boxes = solids.map((element) => ({ x: element.x - 6, y: element.y - 6, width: element.width + 12, height: element.height + 12 }));
+  const boxes = solids.filter((element) => !HYDRONIC_ELEMENTS[element.type].overlay).map((element) => ({ x: element.x - 6, y: element.y - 6, width: element.width + 12, height: element.height + 12 }));
   const taken = [];
   for (const group of networkGroups(network)) {
     if (group.every((entry) => entry.pipe.label === false)) continue;

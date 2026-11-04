@@ -2,14 +2,14 @@
   import { BRANCH_LABELS, branchParams } from "@pathfinder/diagram/branch.js";
   import { portal } from "@pathfinder/core/actions/portal.js";
 
-  let { element, onchange } = $props();
+  let { element, onchange, branches = [], onlink } = $props();
 
   const SIDES = [
     { value: null, label: "None" },
     { value: "Supply Side", label: "Supply" },
     { value: "Return Side", label: "Return" }
   ];
-  const TYPES = ["Heating", "Cooling", "Combined"];
+  const TYPES = [{ id: "Heating", label: "Heating" }, { id: "Cooling", label: "Cooling" }, { id: "Combined", label: "Heating + Cooling" }];
   const VALVES = ["2-way", "3-way"];
 
   let menu = $state(null);
@@ -137,7 +137,8 @@
     grid-template-columns: 94px 1fr;
   }
 
-  input[type="text"] {
+  input[type="text"],
+  select {
     width: 100%;
     height: 28px;
     padding: 2px 8px;
@@ -150,7 +151,8 @@
     box-sizing: border-box;
   }
 
-  input[type="text"]:focus-visible {
+  input[type="text"]:focus-visible,
+  select:focus-visible {
     outline: none;
     border-color: #2563eb;
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
@@ -218,6 +220,21 @@
 
 {#if menu}
   <div class="branch-menu" role="dialog" aria-label="Branch settings" use:portal style="left: {menu.x}px; top: {menu.y}px">
+    {#if onlink}
+      <section>
+        <h3>IO list</h3>
+        <label class="row">
+          <span>IO branch</span>
+          <select value={element.ioBranch ?? element.id} onchange={(e) => onlink(e.currentTarget.value === "new" ? "new" : branches.find((branch) => String(branch.id) === e.currentTarget.value)?.id)}>
+            {#each branches as branch (branch.id)}
+              <option value={branch.id}>{branch.label}</option>
+            {/each}
+            <option value="new">New IO branch</option>
+          </select>
+        </label>
+      </section>
+    {/if}
+
     <section>
       <h3>Labels</h3>
       {#each BRANCH_LABELS as field (field.name)}
@@ -233,8 +250,8 @@
       <h3>Type</h3>
       <div class="segmented" role="group" aria-label="Branch type">
         {#each TYPES as type}
-          <button type="button" class:active={params.branch_type === type} aria-pressed={params.branch_type === type}
-                  onclick={() => onchange("branch_type", type)}>{type}</button>
+          <button type="button" class:active={params.branch_type === type.id} aria-pressed={params.branch_type === type.id}
+                  onclick={() => onchange("branch_type", type.id)}>{type.label}</button>
         {/each}
       </div>
       {#if params.branch_type === "Combined"}

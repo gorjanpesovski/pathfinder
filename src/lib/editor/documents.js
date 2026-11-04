@@ -1,13 +1,15 @@
-import { parseDocument, serializeDocument, cleanImages, cleanVariables, cleanIo, cleanName } from "@pathfinder/core/document.js";
+import { DOCUMENT_VERSION, parseDocument, serializeDocument, cleanImages, cleanVariables, cleanIo, cleanName } from "@pathfinder/core/document.js";
+import { upgradeShapes } from "@pathfinder/diagram/upgrade.js";
 import { APPS } from "./apps.js";
 
 export const APP_DATA = { hydronic: ["io", "variables"], electrical: ["wiring"] };
 
-function cleanPages(pages){
-  return pages && typeof pages === "object" && Array.isArray(pages.list) ? pages : null;
+function cleanPages(pages, version){
+  if (!pages || typeof pages !== "object" || !Array.isArray(pages.list)) return null;
+  return { ...pages, list: pages.list.map((page) => ({ ...page, shapes: upgradeShapes(page?.shapes, version) })) };
 }
 
-function makePart(app, source, name){
+function makePart(app, source, name, version = DOCUMENT_VERSION){
   const owns = APP_DATA[app] ?? [];
   return {
     app,
@@ -15,8 +17,8 @@ function makePart(app, source, name){
     canvas: source.canvas ?? null,
     settings: source.settings && typeof source.settings === "object" ? source.settings : null,
     images: cleanImages(source.images),
-    pages: cleanPages(source.pages),
-    shapes: Array.isArray(source.shapes) ? source.shapes : [],
+    pages: cleanPages(source.pages, version),
+    shapes: Array.isArray(source.shapes) ? upgradeShapes(source.shapes, version) : [],
     io: owns.includes("io") ? cleanIo(source.io) : null,
     variables: owns.includes("variables") ? cleanVariables(source.variables) : null,
     wiring: owns.includes("wiring") && source.wiring && typeof source.wiring === "object" ? source.wiring : null
@@ -55,7 +57,7 @@ export function readDocument(text, fallbackName = null){
   const parsed = parseDocument(text);
   if (!parsed.legacy) {
     if (!APPS.some((entry) => entry.id === parsed.app)) throw new Error("This drawing is for an app this version of Pathfinder does not have.");
-    return { legacy: false, app: parsed.app, parts: { [parsed.app]: makePart(parsed.app, parsed.data, cleanName(parsed.data.name)) } };
+    return { legacy: false, app: parsed.app, parts: { [parsed.app]: makePart(parsed.app, parsed.data, cleanName(parsed.data.name), Number(parsed.data.version) || 1) } };
   }
   const data = parsed.data;
   const base = cleanName(data.name) ?? fallbackName;
@@ -68,7 +70,7 @@ export function readDocument(text, fallbackName = null){
       shapes: Array.isArray(data.apps?.[app]) ? data.apps[app] : [],
       io: data.io, variables: data.variables, wiring: data.wiring
     };
-    const part = makePart(app, source, base ? splitName(base, app) : null);
+    const part = makePart(app, source, base ? splitName(base, app) : null, 1);
     if (part.pages && !part.pages.list.length) part.pages = null;
     if (partHasContent(part)) parts[app] = part;
   }

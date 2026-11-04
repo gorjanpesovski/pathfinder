@@ -81,7 +81,7 @@ function indicatorIcon(id, element, cx, cy, scale, target){
     const indicator = INDICATORS[id];
     return iconItem({
         id: `${element.key}_${id}`, sprite: indicator.sprite, slot: id, cx, cy, k: indicator.scale * scale,
-        width: indicator.width, height: indicator.height, args: target ? { base: target } : {}
+        width: indicator.width, height: indicator.height, args: { ...(target ? { base: target } : {}), ...(indicator.args ?? {}) }
     });
 }
 
@@ -275,8 +275,11 @@ export function lineItems({ elements, y, outward, direction = 1, scale, controll
         if (indicators.includes("status")) {
             items.push(indicatorIcon("status", element, cx, middle, scale, address(prefix, registers.status)));
         }
+        if (indicators.includes("mode")) {
+            items.push(indicatorIcon("mode", element, cx, middle, scale, address(prefix, registers.mode)));
+        }
         if (indicators.includes("alarm")) {
-            const corner = indicators.includes("status");
+            const corner = indicators.includes("status") || indicators.includes("mode");
             items.push(indicatorIcon("alarm", element, corner ? iconX + iconWidth : cx, corner ? iconY : middle, scale, address(prefix, registers.alarm)));
         }
 
@@ -385,7 +388,9 @@ function textWidth(text, size){
         .reduce((sum, char) => sum + (ROBOTO_WIDTHS[char] ?? (/\d/.test(char) ? 0.56 : 0.55)), 0) * size;
 }
 
-export function unitItems({ displayWidth, options, controller, prefix, scale = 1 }){
+const ROOM = { x: 60, firstRow: 45, rowStep: 56, bottom: 40 };
+
+export function unitItems({ displayWidth, displayHeight, options, controller, prefix, scale = 1 }){
     const registers = groupRegisters(controller, "unit");
     const extraArgs = groupRegisters(controller, "unitArgs");
     const items = [];
@@ -402,7 +407,7 @@ export function unitItems({ displayWidth, options, controller, prefix, scale = 1
     const statuses = UNIT_OPTIONS.status.filter((entry) => !entry.text && options.status.includes(entry.id));
     if (statuses.length) {
         const size = 18;
-        const k = (INDICATORS.status.width * 0.9 - 8) / INDICATORS.status.width;
+        const k = INDICATORS.status.scale;
         const dot = INDICATORS.status.width * k;
         const widths = statuses.map((entry) => dot + 10 + textWidth(entry.label, size));
         const gap = 40;
@@ -421,10 +426,11 @@ export function unitItems({ displayWidth, options, controller, prefix, scale = 1
 
     const room = UNIT_OPTIONS.room.filter((entry) => options.room.includes(entry.id));
     if (room.length) {
-        items.push({ kind: "text", id: "room_label", text: "Prostor", x: 60, y: 200, size: 22, anchor: "start", color: INK });
+        const labelY = displayHeight - ROOM.bottom - READOUT.rowHeight * scale / 2 - ROOM.firstRow - (room.length - 1) * ROOM.rowStep;
+        items.push({ kind: "text", id: "room_label", text: "Prostor", x: ROOM.x, y: labelY, size: 22, anchor: "start", color: INK });
         room.forEach((entry, index) => {
             const spec = ELEMENT_TYPES[entry.slot];
-            const cy = 245 + index * 56;
+            const cy = labelY + ROOM.firstRow + index * ROOM.rowStep;
             items.push(iconItem({ id: `room_${entry.id}`, sprite: entry.sprite, slot: entry.slot, cx: 80, cy, k: (spec.scale ?? 1) * scale, width: spec.width, height: spec.height }));
             items.push(sideField(`room_${entry.id}_value`, 112, cy, entry.measure, scale, address(prefix, registers[entry.id])));
         });

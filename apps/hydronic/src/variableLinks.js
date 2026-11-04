@@ -2,8 +2,9 @@ import { setSlot, elementSlots, fittingSlots } from "@pathfinder/diagram/variabl
 import { HYDRONIC_ELEMENTS } from "@pathfinder/diagram/elements.js";
 
 export function createVariableLinks(ctx){
-  function addVariables(list){
+  function addVariables(list, sources = {}){
     ctx.variableNames = [...ctx.variableNames, ...list.filter((name) => !ctx.variableNames.includes(name))];
+    ctx.variableSources = { ...ctx.variableSources, ...sources };
     ctx.showFileNotice(`Added ${list.length} variable name${list.length === 1 ? "" : "s"}`);
   }
 

@@ -2,7 +2,14 @@ import { polygonBounds } from "./polygon.js";
 import { outlinePoints } from "./path.js";
 
 export function shapeBox(shape){
-  return shape.points ? polygonBounds(outlinePoints(shape)) : { x: shape.x, y: shape.y, width: shape.width, height: shape.height };
+  if (shape.points) return polygonBounds(outlinePoints(shape));
+  if (shape.kind === "image" && shape.rotation) {
+    const radians = shape.rotation * Math.PI / 180;
+    const width = Math.abs(shape.width * Math.cos(radians)) + Math.abs(shape.height * Math.sin(radians));
+    const height = Math.abs(shape.width * Math.sin(radians)) + Math.abs(shape.height * Math.cos(radians));
+    return { x: shape.x + (shape.width - width) / 2, y: shape.y + (shape.height - height) / 2, width, height };
+  }
+  return { x: shape.x, y: shape.y, width: shape.width, height: shape.height };
 }
 
 export function translateShape(shape, dx, dy, moving = null){

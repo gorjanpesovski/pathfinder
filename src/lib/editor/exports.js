@@ -1,8 +1,8 @@
 import { fitTarget, scaleText } from "@pathfinder/diagram/target.js";
 import { textToAtvise } from "@pathfinder/core/tools/text.js";
 import { atviseDocument } from "@pathfinder/core/export/atvise.js";
-import { hydronicToSvg } from "@pathfinder/diagram/export.js";
-import { roomsToSvg, layered, isRoomShape } from "@pathfinder/floorplan/rooms.js";
+import { hydronicToSvg, hydronicFlowScript } from "@pathfinder/diagram/export.js";
+import { roomsToSvg, roomLabelsToSvg, layered, isRoomShape } from "@pathfinder/floorplan/rooms.js";
 import { curveToSvg } from "@pathfinder/floorplan/curve.js";
 
 export function createExports(ctx){
@@ -11,7 +11,8 @@ export function createExports(ctx){
       const target = ctx.exportTargets.atvise;
       const fit = fitTarget({ width: ctx.canvasWidth, height: ctx.canvasHeight }, target);
       const scaledTexts = ctx.shapes.filter((shape) => shape.kind === "text").map((shape) => textToAtvise(scaleText(shape, fit)));
-      return atviseDocument(target.width, target.height, [hydronicToSvg(ctx.shapes, ctx.hydronicStyle, fit), ...scaledTexts].filter(Boolean).join("\n"));
+      const script = ctx.app === "hydronic" && ctx.flowColours ? hydronicFlowScript(ctx.shapes, ctx.hydronicStyle, fit) : "";
+      return atviseDocument(target.width, target.height, [hydronicToSvg(ctx.shapes, ctx.hydronicStyle, fit), ...scaledTexts].filter(Boolean).join("\n"), script);
     }
     const body = [roomsToSvg(ctx.shapes, ctx.roomStyle, ctx.canvasFill), ...layered(ctx.shapes).filter((shape) => !isRoomShape(shape) && shape.kind !== "image" && shape.kind !== "wall").map((shape) => {
       if (shape.kind === "curve") return curveToSvg(shape, ctx.lineColor);
@@ -20,7 +21,7 @@ export function createExports(ctx){
         return `<path d="${ctx.pathFor(shape.points)}" fill="none" id="trace_${shape.id}" stroke="${ctx.lineColor}" stroke-linecap="square" stroke-linejoin="miter" stroke-width="${ctx.lineWidth}"/>`;
       }
       return `<rect fill="${ctx.rectFilled ? ctx.rectFill : "none"}" height="${shape.height}" id="rect_${shape.id}" stroke="${ctx.rectStroke}" stroke-width="${ctx.lineWidth}" width="${shape.width}" x="${shape.x}" y="${shape.y}"/>`;
-    })].filter(Boolean).join("\n  ");
+    }), roomLabelsToSvg(ctx.shapes, ctx.roomStyle)].filter(Boolean).join("\n  ");
 
     return atviseDocument(ctx.canvasWidth, ctx.canvasHeight, body);
 

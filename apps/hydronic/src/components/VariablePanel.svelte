@@ -424,7 +424,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11.5px;
     color: #1e293b;
   }

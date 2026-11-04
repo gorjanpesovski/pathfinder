@@ -2,7 +2,7 @@
   import { portal } from "../actions/portal.js";
   import { ALIGN_ACTIONS, DISTRIBUTE_ACTIONS } from "../tools/align.js";
 
-  let { x, y, context, onorder, onalign, ondistribute, onrotate, onflip, ongroup, onungroup, onlock, onclose } = $props();
+  let { x, y, context, onorder, onalign, ondistribute, onrotate, onflip, ongroup, onungroup, onlock, onsplit = null, onclose } = $props();
 
   const ORDER = [
     { id: "forward", label: "Bring forward", keys: "Ctrl+F" },
@@ -15,7 +15,8 @@
   let left = $derived(menu ? Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) : x);
   let top = $derived(menu ? Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) : y);
   let shapes = $derived(context.mode === "shapes");
-  let movable = $derived(context.mode !== "fittings");
+  let movable = $derived(context.mode !== "fittings" && context.mode !== "labels" && context.mode !== "split");
+  let aligning = $derived(context.mode !== "split");
 
   function outside(event){
     if (!menu?.contains(event.target)) onclose();
@@ -172,6 +173,8 @@
         <path d="M8 1.5 V14.5" stroke-dasharray="1.6 1.6"/><path d="M6 4 L2 12 H6 Z"/><path d="M10 4 L14 12 H10 Z" fill="currentColor"/>
       {:else if id === "flipY"}
         <path d="M1.5 8 H14.5" stroke-dasharray="1.6 1.6"/><path d="M4 6 L12 2 V6 Z"/><path d="M4 10 L12 14 V10 Z" fill="currentColor"/>
+      {:else if id === "split"}
+        <path d="M1.5 8 H6 M10 8 H14.5"/><path d="M8 3 V13" stroke-dasharray="1.6 1.6"/>
       {:else if id === "group"}
         <rect x="1.5" y="1.5" width="13" height="13" rx="1.5" stroke-dasharray="2 2"/>
         <rect x="4" y="4" width="4" height="4" rx="0.6"/><rect x="8.5" y="8.5" width="3.5" height="3.5" rx="0.6"/>
@@ -194,6 +197,11 @@
 
 <div class="arrange-menu" role="menu" aria-label="Arrange" bind:this={menu} use:portal style="left: {left}px; top: {top}px"
      oncontextmenu={(e) => e.preventDefault()}>
+  {#if context.split && onsplit}
+    {@render item("Split pipe here", "", onsplit, false, "split")}
+    {#if aligning}<div class="sep" role="separator"></div>{/if}
+  {/if}
+  {#if aligning}
   <div class="heading">Align{context.alignTarget ? ` to ${context.alignTarget}` : ""}</div>
   <div class="icons" role="group" aria-label="Align and distribute">
     {#each ALIGN_ACTIONS as action (action.id)}
@@ -210,6 +218,7 @@
       </button>
     {/each}
   </div>
+  {/if}
 
   {#if movable}
     <div class="sep" role="separator"></div>

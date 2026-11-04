@@ -1,4 +1,5 @@
-import { pointBase, cleanName, cleanChannel } from "./patterns.js";
+import { pointBase, cleanName, cleanChannel, branchTemplate } from "./patterns.js";
+import { solutionLocal, solutionInfo } from "./solution.js";
 
 export const MASK_COLUMNS = 22;
 const PREFIX = "PF_";
@@ -140,6 +141,10 @@ function branchMasks(branches, start){
   const masks = [];
   for (const branch of branches) {
     const pou = pouName(branch);
+    const type = branchTemplate(branch);
+    const { cooling, curve, combined } = solutionInfo(type);
+    const sides = combined ? [false, true] : [cooling];
+    const local = (name, cool) => `${pou}.${combined ? solutionLocal(cool ? "cooling" : "heating", name) : solutionLocal(type, name)}`;
     const title = branch.label;
     const code = () => `B${start + masks.length}`;
     const add = () => {
@@ -148,40 +153,46 @@ function branchMasks(branches, start){
       return mask;
     };
 
-    let mask = add();
-    mask.text(1, 0, "Vklop ogrevanja pri");
-    mask.text(2, 0, "zunanji temperaturi");
-    mask.text(3, 0, "mansji od:");
-    mask.variable(3, 10, `${pou}.Setpoint_Vklop_Na_Tzunanjo_OGR`, "CL_REAL_1", "io+3.1", "-999.9", "999.9");
-    mask.text(3, 16, "°C");
-    mask.text(4, 0, "Zakasnitev vkl/izkl:");
-    mask.variable(5, 0, `${pou}.Zakasnitev_Vklop_Na_Tzunanjo`, "CL_INT", "io4", 0, 5000);
-    mask.text(5, 5, "min");
-    mask.text(6, 0, "Diferenca vklopa brez");
-    mask.text(7, 0, "zakasnitev:");
-    mask.variable(7, 11, `${pou}.Diferenca_Vklopa_Na_Tzun_Brez_Zakasnitve`, "CL_REAL_1", "io+2.1", "0.0", "90.0");
-    mask.text(7, 16, "°C");
+    let mask;
+    for (const cool of sides) {
+      mask = add();
+      mask.text(1, 0, cool ? "Vklop hlajenja pri" : "Vklop ogrevanja pri");
+      mask.text(2, 0, "zunanji temperaturi");
+      mask.text(3, 0, cool ? "vecji od:" : "mansji od:");
+      mask.variable(3, 10, local("Setpoint_Vklop_Na_Tzunanjo_OGR", cool), "CL_REAL_1", "io+3.1", "-999.9", "999.9");
+      mask.text(3, 16, "°C");
+      mask.text(4, 0, "Zakasnitev vkl/izkl:");
+      mask.variable(5, 0, `${pou}.Zakasnitev_Vklop_Na_Tzunanjo`, "CL_INT", "io4", 0, 5000);
+      mask.text(5, 5, "min");
+      mask.text(6, 0, "Diferenca vklopa brez");
+      mask.text(7, 0, "zakasnitev:");
+      mask.variable(7, 11, `${pou}.Diferenca_Vklopa_Na_Tzun_Brez_Zakasnitve`, "CL_REAL_1", "io+2.1", "0.0", "90.0");
+      mask.text(7, 16, "°C");
+    }
+    if (!curve) continue;
 
-    mask = add();
-    mask.image(1, 0, "BLACK_ROWS_132X8.BMP");
-    mask.text(1, 0, "Pri Tzun Min=Tmax Vode");
-    mask.text(2, 7, "Max:");
-    mask.text(2, 17, "Min:");
-    mask.text(3, 0, "Tvode:");
-    mask.variable(3, 6, `${pou}.Ogr_Max_Tvode`, "CL_REAL_1", "io+2.1", "0.0", "90.0");
-    mask.text(3, 12, "-->");
-    mask.variable(3, 16, `${pou}.Ogr_Min_Tvode`, "CL_REAL_1", "io+2.1", "0.0", "90.0");
-    mask.text(4, 7, "Min:");
-    mask.text(4, 17, "Max:");
-    mask.text(5, 0, "Tzun:");
-    mask.variable(5, 6, `${pou}.Ogr_Min_Tzun`, "CL_REAL_1", "io+2.1", "-50.0", "50.0");
-    mask.text(5, 12, "-->");
-    mask.variable(5, 16, `${pou}.Ogr_Max_Tzun`, "CL_REAL_1", "io+2.1", "-50.0", "50.0");
-    mask.text(6, 0, "EKO diferenca:");
-    mask.variable(6, 15, `${pou}.Ogr_Diferenca_EKO`, "CL_REAL_1", "io+2.1", "0.0", "50.0");
-    mask.text(6, 20, "°C");
-    mask.image(7, 0, "BLACK_ROWS_132X8.BMP");
-    mask.text(7, 0, "EKO=Tvode komf - diff");
+    for (const cool of sides) {
+      mask = add();
+      mask.image(1, 0, "BLACK_ROWS_132X8.BMP");
+      mask.text(1, 0, "Pri Tzun Min=Tmax Vode");
+      mask.text(2, 7, "Max:");
+      mask.text(2, 17, "Min:");
+      mask.text(3, 0, "Tvode:");
+      mask.variable(3, 6, local("Ogr_Max_Tvode", cool), "CL_REAL_1", "io+2.1", "0.0", "90.0");
+      mask.text(3, 12, "-->");
+      mask.variable(3, 16, local("Ogr_Min_Tvode", cool), "CL_REAL_1", "io+2.1", "0.0", "90.0");
+      mask.text(4, 7, "Min:");
+      mask.text(4, 17, "Max:");
+      mask.text(5, 0, "Tzun:");
+      mask.variable(5, 6, local("Ogr_Min_Tzun", cool), "CL_REAL_1", "io+2.1", "-50.0", "50.0");
+      mask.text(5, 12, "-->");
+      mask.variable(5, 16, local("Ogr_Max_Tzun", cool), "CL_REAL_1", "io+2.1", "-50.0", "50.0");
+      mask.text(6, 0, "EKO diferenca:");
+      mask.variable(6, 15, local("Ogr_Diferenca_EKO", cool), "CL_REAL_1", "io+2.1", "0.0", "50.0");
+      mask.text(6, 20, "°C");
+      mask.image(7, 0, "BLACK_ROWS_132X8.BMP");
+      mask.text(7, 0, "EKO=Tvode komf - diff");
+    }
 
     mask = add();
     mask.text(1, 0, "P:");

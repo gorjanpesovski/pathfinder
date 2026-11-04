@@ -1,11 +1,12 @@
 import { HYDRONIC_ELEMENTS, isElectricType, nextElementName } from "../elements.js";
+import { PANEL_DEFAULTS } from "../panel.js";
 import { hasTankProbes } from "../tank.js";
 import { hasNameLabel, textWidth } from "../label.js";
 import { dragPointer } from "@pathfinder/core/tools/move.js";
 import { isTurned, footprint, rotationOf, turnPort } from "../frame.js";
 import { isBranch, branchDefaults, alignBranch, createBranch, snapBranch } from "../branch.js";
 import { projectOnRoute } from "../route.js";
-import { valveCorner } from "../valvePorts.js";
+import { valveCorner, valveJunction } from "../valvePorts.js";
 import { orientAngle, fittingPose } from "../geometry.js";
 import { electricDefaults, electricSize, nextElectricName } from "../electric/symbols.js";
 import { fittingBox } from "../fittingAlign.js";
@@ -40,6 +41,23 @@ export function createElements(ctx){
     for (const tank of tanks) tank.probes = { ...(tank.probes ?? {}), [id]: on };
   }
 
+  function setPanelStyle(key, value){
+    ctx.editKey = `panel-${key}`;
+    for (const element of selectedElements().filter((entry) => HYDRONIC_ELEMENTS[entry.type]?.panel)) {
+      const next = { ...(element.panel ?? {}), [key]: value };
+      if (next[key] === PANEL_DEFAULTS[key]) delete next[key];
+      if (Object.keys(next).length) element.panel = next;
+      else delete element.panel;
+    }
+  }
+
+  function setGenericExport(value){
+    for (const element of selectedElements().filter((entry) => HYDRONIC_ELEMENTS[entry.type]?.generic)) {
+      if (value === "plain") element.exportAs = value;
+      else delete element.exportAs;
+    }
+  }
+
   function setNameSize(value){
     ctx.editKey = "name-size";
     for (const element of selectedElements()) {
@@ -68,7 +86,7 @@ export function createElements(ctx){
         const width = fixed && isTurned(element) ? original.width : size(Math.abs(point.x - anchor.x));
         const height = fixed
           ? (isTurned(element) ? size(Math.abs(point.y - anchor.y)) : original.height)
-          : next.shiftKey ? size(Math.abs(point.y - anchor.y)) : size(width / aspect);
+          : next.shiftKey !== !!HYDRONIC_ELEMENTS[element.type]?.freeAspect ? size(Math.abs(point.y - anchor.y)) : size(width / aspect);
         const x = left ? anchor.x - width : anchor.x;
         const y = top ? anchor.y - height : anchor.y;
         Object.assign(element, {
@@ -183,6 +201,10 @@ export function createElements(ctx){
         const hit = projectOnRoute(route, point, spec.width);
         if (hit) best = { pipe: ctx.shapeById(pipeId), hit, near: near.gap };
       }
+      const joint = spec.junction ? valveJunction(point, ctx.shapes, ctx.pipeRoutes, Math.max(10, 14 / ctx.viewport.zoom), type, orientAngle) : null;
+      if (joint) {
+        return { kind: "fitting", type, pipe: ctx.shapeById(joint.pipeId), fitting: { type, t: Math.round(joint.t * 1000000) / 1000000, flip: joint.flip }, pose: joint.pose, valid: true };
+      }
       const corner = spec.junction ? valveCorner(point, ctx.pipeRoutes, Math.max(10, 14 / ctx.viewport.zoom), type, orientAngle) : null;
       if (corner && !ctx.shapeById(corner.pipeId)?.locked) {
         return { kind: "fitting", type, pipe: ctx.shapeById(corner.pipeId), fitting: { type, t: corner.t, flip: corner.flip, leg: corner.leg }, pose: corner.pose, valid: true };
@@ -272,5 +294,5 @@ export function createElements(ctx){
     element.name = value.trim();
   }
 
-  return { selectedElements, setElementSize, toggleTankProbe, setNameSize, beginElementScale, beginBarScale, keepBarEnds, centred, resetElementSize, centreFor, rotateElements, hydronicPlacement, meterNameAnchor, legEndsOf, placeHydronic, commitElementRename };
+  return { selectedElements, setElementSize, toggleTankProbe, setPanelStyle, setGenericExport, setNameSize, beginElementScale, beginBarScale, keepBarEnds, centred, resetElementSize, centreFor, rotateElements, hydronicPlacement, meterNameAnchor, legEndsOf, placeHydronic, commitElementRename };
 }

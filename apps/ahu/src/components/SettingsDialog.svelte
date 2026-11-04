@@ -196,7 +196,7 @@
 
   input.text-input {
     width: 300px;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 12px;
   }
 

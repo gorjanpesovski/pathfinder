@@ -1,6 +1,6 @@
 <script>
   import { ROOM_CATEGORIES } from "@pathfinder/floorplan/categories.js";
-  import { MIN_DOOR_WIDTH, DOOR_TYPES } from "@pathfinder/floorplan/doors.js";
+  import { DOOR_TYPES } from "@pathfinder/floorplan/doors.js";
   import SelectionOptions from "./SelectionOptions.svelte";
   import { tooltips } from "@pathfinder/core/actions/tooltips.js";
   import MediumPicker from "@pathfinder/diagram/components/MediumPicker.svelte";
@@ -27,12 +27,15 @@
     onfittingflip,
     onfittingturn,
     onvariables = null,
+    onflow = null,
     onfittingscale,
     onfittingreadout,
     onmeterreadout,
     onreadoutreset,
     onbranchparam,
     onbranchname,
+    iobranches,
+    onbranchlink,
     ondeviceparam,
     listedit = null,
     network = null,
@@ -41,6 +44,8 @@
     onelementrotate,
     onelementsize,
     ontankprobe,
+    ongenericexport,
+    onpanelstyle,
     pipewidth = 8,
     onpipewidth,
     onedittext,
@@ -60,8 +65,13 @@
     onfurnitureremove,
     onrotateplacing,
     onthermostat,
+    onleader,
+    roomlabels = null,
+    thermostats = null,
+    onthermostatsize,
     onopacity,
     onfitimage,
+    onsetscale,
     ondoor,
     ondoorremove,
     onradius,
@@ -289,9 +299,9 @@
       <span class="sep" aria-hidden="true"></span>
     {/if}
     {#if groups}
-      <SelectionOptions {groups} bind:keepRatio {onelementsize} {onelementrotate} {onresetsize} {onnamesize} {ontankprobe}
-                        {onbranchparam} {onbranchname} {ondeviceparam} {listedit} {network} {onconnect} {onadddevices} {onmedium} {onpipewidth} {onreverse} {ontidy} {onpipelayer} {onfittingreadout} {onmeterreadout} {onreadoutreset}
-                        {onfittingflip} {onfittingturn} {onvariables} {onfittingscale} {onfittingnamesize} {onreadoutscale} {onfittingname} {onedittext} {ontextstyle} {ondelete} {registers} {onregisters}/>
+      <SelectionOptions {groups} bind:keepRatio {onelementsize} {onelementrotate} {onresetsize} {onnamesize} {ontankprobe} {ongenericexport} {onpanelstyle}
+                        {onbranchparam} {onbranchname} {iobranches} {onbranchlink} {ondeviceparam} {listedit} {network} {onconnect} {onadddevices} {onmedium} {onpipewidth} {onreverse} {ontidy} {onpipelayer} {onfittingreadout} {onmeterreadout} {onreadoutreset}
+                        {onfittingflip} {onfittingturn} {onvariables} {onflow} {onfittingscale} {onfittingnamesize} {onreadoutscale} {onfittingname} {onedittext} {ontextstyle} {ondelete} {registers} {onregisters}/>
     {:else if furniture}
       <span>{furniture.label} · {furniture.roomName}</span>
       <button type="button" onclick={onfurnitureremove}>Remove</button>
@@ -323,8 +333,8 @@
       {/if}
       <label>
         Width
-        <input type="number" min={MIN_DOOR_WIDTH} max={door.maxWidth} step="5" value={door.width ?? ""} placeholder="–"
-               onchange={(e) => { const next = readNumber(e, MIN_DOOR_WIDTH, door.maxWidth); if (next !== null) ondoor({ width: next }); }}>
+        <input type="number" min={door.minWidth} max={door.maxWidth} step="1" value={door.width ?? ""} placeholder="–"
+               onchange={(e) => { const next = readNumber(e, door.minWidth, door.maxWidth); if (next !== null) ondoor({ width: next }); }}>
         <span class="unit">cm</span>
       </label>
       <button type="button" onclick={ondoorremove}>Remove door</button>
@@ -386,7 +396,41 @@
           <span class="unit">{Math.round(selection.shape.opacity * 100)}%</span>
         </label>
         <button type="button" onclick={onfitimage}>Fit to display</button>
+        {#if onsetscale}
+          <button type="button" title="Click both ends of a length you know on the image and type it in metres" onclick={onsetscale}>Set scale</button>
+        {/if}
       {/if}
+    {:else if thermostats}
+      <span>{plural(thermostats.count, "thermostat")}</span>
+      <label>
+        Size
+        <input type="number" min="10" max="400" step="5" value={thermostats.size ?? ""} placeholder="–"
+               onchange={(e) => { const next = readNumber(e, 10, 400); if (next !== null) onthermostatsize(next); }}
+               onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
+        <span class="unit">%</span>
+      </label>
+      {#if thermostats.manual}
+        <button type="button" title="Go back to the shared size that fits every room" onclick={() => onthermostatsize(null)}>Auto size</button>
+      {/if}
+      <label title="Lets the thermostat sit outside the room, joined by a line to a dot inside it">
+        <input type="checkbox" checked={thermostats.leader === "all"} indeterminate={thermostats.leader === "mixed"}
+               onchange={(e) => onleader(e.currentTarget.checked)}>
+        Leader line
+      </label>
+      <label>
+        <input type="checkbox" checked={thermostats.nameShown === "all"} indeterminate={thermostats.nameShown === "mixed"}
+               onchange={(e) => onshowname(e.currentTarget.checked)}>
+        Room name
+      </label>
+      <button type="button" onclick={() => onthermostat(false)}>Remove thermostat</button>
+    {:else if roomlabels}
+      <span>{plural(roomlabels.count, "room name")}</span>
+      <label>
+        Name size
+        <input type="number" min="6" max="120" step="1" value={roomlabels.labelSize ?? ""} placeholder="–"
+               onchange={(e) => { const next = readNumber(e, 6, 120); if (next !== null) onlabelsize(next); }}
+               onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
+      </label>
     {:else}
       <span class="idle">Nothing selected · click an element, or drag to select an area</span>
     {/if}
@@ -421,6 +465,14 @@
                onchange={(e) => onthermostat(e.currentTarget.checked)}>
         Thermostat
       </label>
+      {#if selection.thermostat === "all"}
+        <label title="Lets the thermostat sit outside the room, joined by a line to a dot inside it">
+          <input type="checkbox" checked={selection.leader === "all"}
+                 indeterminate={selection.leader === "mixed"}
+                 onchange={(e) => onleader(e.currentTarget.checked)}>
+          Leader line
+        </label>
+      {/if}
       {#if selection.furnish}
         <button type="button" disabled={!selection.furnish.supported}
                 title={selection.furnish.supported ? "Lay out furniture for this room's category" : "Set a category first"}

@@ -1,5 +1,5 @@
 import { HYDRONIC_ELEMENTS } from "./elements.js";
-import { routePoint, cornerLegs, fittingRotation, valvePorts } from "./route.js";
+import { routePoint, cornerLegs, fittingRotation, valvePorts, projectOnRoute } from "./route.js";
 
 export function isJunctionFitting(type){
   return !!HYDRONIC_ELEMENTS[type]?.junction;
@@ -50,6 +50,36 @@ export function valveCorner(point, routes, radius, type, orient, leg = "before")
       const t = Math.round(travelled / total * 10000) / 10000;
       const fitting = { type, t, flip, leg };
       best = { pipeId, t, flip, leg, gap, pose: { x: corner.x, y: corner.y, rotation: fittingRotation(route, fitting) } };
+    }
+  }
+  return best;
+}
+
+export function valveJunction(point, shapes, routes, radius, type, orient){
+  let best = null;
+  const byId = new Map(shapes.map((shape) => [shape.id, shape]));
+  for (const branch of shapes) {
+    if (branch.kind !== "pipe") continue;
+    const path = routes.get(branch.id);
+    if (!path || path.length < 2) continue;
+    for (const end of ["from", "to"]) {
+      const join = branch[end];
+      if (join?.pipe === undefined || join.fitting !== undefined || byId.get(join.pipe)?.locked) continue;
+      const route = routes.get(join.pipe);
+      if (!route) continue;
+      const spot = end === "from" ? path[0] : path[path.length - 1];
+      const next = end === "from" ? path[1] : path[path.length - 2];
+      const gap = Math.hypot(point.x - spot.x, point.y - spot.y);
+      if (gap > radius || (best && gap >= best.gap)) continue;
+      const hit = projectOnRoute(route, spot, 0);
+      if (!hit || hit.gap > 0.5 || cornerLegs(route, { x: hit.x, y: hit.y })) continue;
+      const want = { x: Math.sign(Math.round(next.x - spot.x)), y: Math.sign(Math.round(next.y - spot.y)) };
+      const flip = [false, true].find((option) => {
+        const third = valvePorts(orient(type, hit.angle, option))[2];
+        return third.x === want.x && third.y === want.y;
+      });
+      if (flip === undefined) continue;
+      best = { pipeId: join.pipe, t: hit.t, flip, gap, pose: { x: hit.x, y: hit.y, rotation: orient(type, hit.angle, flip) } };
     }
   }
   return best;

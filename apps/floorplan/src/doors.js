@@ -1,6 +1,7 @@
 import { outlinePoints, segmentCurved, nearestEdgePoint } from "@pathfinder/core/tools/path.js";
 import { polygonCentroid } from "@pathfinder/core/tools/polygon.js";
 import { svgElement } from "@pathfinder/core/export/atvise.js";
+import { counter } from "./exportIds.js";
 
 export const DOOR_WIDTH = 90;
 export const DOOR_ELEMENTS = {
@@ -56,9 +57,17 @@ function edgeOf(room, edge){
   return { a, b, length, u: { x: (b.x - a.x) / length, y: (b.y - a.y) / length } };
 }
 
-export function maxDoorWidth(room, edge){
+export function minDoorWidth(scale = 1){
+  return Math.max(1, Math.round(MIN_DOOR_WIDTH * scale));
+}
+
+export function doorWidth(type, scale = 1){
+  return Math.max(1, Math.round((DOOR_ELEMENTS[type]?.width ?? DOOR_WIDTH) * scale));
+}
+
+export function maxDoorWidth(room, edge, scale = 1){
   const wall = edgeOf(room, edge);
-  return wall ? Math.max(0, Math.floor(wall.length - WALL_MARGIN * 2)) : 0;
+  return wall ? Math.max(0, Math.floor(wall.length - WALL_MARGIN * scale * 2)) : 0;
 }
 
 export function doorGeometry(room, door){
@@ -141,14 +150,16 @@ function doorShape(room, door){
   return { p0, p1, type, parts: [single.arc, single.leaf], wedge: single.wedge };
 }
 
-export function projectDoor(room, point, width, step = 5){
+export function projectDoor(room, point, width, scale = 1){
+  const margin = WALL_MARGIN * scale;
+  const step = Math.max(0.5, 5 * scale);
   let best = null;
   for (let edge = 0; edge < room.points.length; edge += 1) {
     const wall = edgeOf(room, edge);
-    if (!wall || wall.length < width + WALL_MARGIN * 2) continue;
+    if (!wall || wall.length < width + margin * 2) continue;
     const along = (point.x - wall.a.x) * wall.u.x + (point.y - wall.a.y) * wall.u.y;
-    const min = width / 2 + WALL_MARGIN;
-    const max = wall.length - width / 2 - WALL_MARGIN;
+    const min = width / 2 + margin;
+    const max = wall.length - width / 2 - margin;
     const offset = Math.min(max, Math.max(min, Math.round(along / step) * step));
     const x = wall.a.x + wall.u.x * offset;
     const y = wall.a.y + wall.u.y * offset;
@@ -163,7 +174,8 @@ function distanceToOutline(point, outline){
   return nearest ? Math.hypot(nearest.x - point.x, nearest.y - point.y) : Infinity;
 }
 
-export function suggestDoor(room, shapes){
+export function suggestDoor(room, shapes, scale = 1){
+  const margin = WALL_MARGIN * scale;
   const floors = shapes.filter((shape) => shape.kind === "floor").map(outlinePoints);
   const corridors = shapes.filter((shape) => shape.kind === "room" && shape !== room && shape.category === "corridor").map(outlinePoints);
   const focus = floors.length ? polygonCentroid(floors[0]) : polygonCentroid(outlinePoints(room));
@@ -171,7 +183,7 @@ export function suggestDoor(room, shapes){
   const candidates = [];
   for (let edge = 0; edge < room.points.length; edge += 1) {
     const wall = edgeOf(room, edge);
-    if (!wall || wall.length < MIN_DOOR_WIDTH + WALL_MARGIN * 2) continue;
+    if (!wall || wall.length < minDoorWidth(scale) + margin * 2) continue;
     const mid = { x: (wall.a.x + wall.b.x) / 2, y: (wall.a.y + wall.b.y) / 2 };
     const exterior = floors.some((outline) => distanceToOutline(mid, outline) <= ON_WALL);
     const score = corridors.length
@@ -186,9 +198,10 @@ export function suggestDoor(room, shapes){
   return {
     edge: pick.edge,
     t: 0.5,
-    width: Math.min(DOOR_WIDTH, Math.floor(pick.wall.length - WALL_MARGIN * 2)),
+    width: Math.min(doorWidth("door", scale), Math.floor(pick.wall.length - margin * 2)),
     hinge: "left",
-    swing: "in"
+    swing: "in",
+    ...(scale !== 1 ? { scale } : {})
   };
 }
 
@@ -199,11 +212,14 @@ export function partWidth(part){
   return 3;
 }
 
-export function doorsToSvg(room, style, background){
+const DOOR_EXPORT_NAMES = { single: "door", double: "double_door", sliding: "sliding_door", opening: "opening", window: "window" };
+
+export function doorsToSvg(room, style, background, roomId = `room_${room.id}`){
+  const next = counter();
   return (room.doors ?? []).map((door) => {
     const geometry = doorGeometry(room, door);
     if (!geometry) return "";
-    const id = `door_${room.id}_${door.id}`;
+    const id = next(`${roomId}_${DOOR_EXPORT_NAMES[door.type ?? "single"] ?? "door"}`);
     const gap = Math.max(style.floorWidth, style.roomWidth) + 2;
     const { p0, p1 } = geometry;
     return [

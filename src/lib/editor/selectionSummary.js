@@ -2,6 +2,7 @@ import { HYDRONIC_ELEMENTS, METER_MEASURES, mediumOf } from "@pathfinder/diagram
 import { TANK_PROBES, hasTankProbes } from "@pathfinder/diagram/tank.js";
 import { meterOptions, meterReadouts, readoutSpec, readoutScaleOf } from "@pathfinder/diagram/readout.js";
 import { hasNameLabel, nameSizeOf } from "@pathfinder/diagram/label.js";
+import { panelStyle } from "@pathfinder/diagram/panel.js";
 
 function common(list, read){
   if (!list.length) return null;
@@ -42,6 +43,7 @@ export function summarizeSelection(shapes, fittings = [], fallback = {}){
   const bars = elements.filter((element) => HYDRONIC_ELEMENTS[element.type].bar);
   const labelled = elements.filter(hasNameLabel);
   const generics = elements.filter((element) => HYDRONIC_ELEMENTS[element.type].generic);
+  const panels = elements.filter((element) => HYDRONIC_ELEMENTS[element.type].panel);
   const measured = fittings.filter((entry) => readoutSpec(entry.fitting.type));
   const meters = measured.filter((entry) => meterOptions(entry.fitting.type).length);
   const plain = measured.filter((entry) => !meterOptions(entry.fitting.type).length);
@@ -55,7 +57,7 @@ export function summarizeSelection(shapes, fittings = [], fallback = {}){
       count: elements.length,
       label: common(elements, (element) => HYDRONIC_ELEMENTS[element.type].label),
       type: common(elements, (element) => element.type),
-      scaled: sameKind(elements, (element) => HYDRONIC_ELEMENTS[element.type].noPorts && element.type)
+      scaled: sameKind(elements, (element) => HYDRONIC_ELEMENTS[element.type].noPorts && !HYDRONIC_ELEMENTS[element.type].panel && element.type)
         ? { base: HYDRONIC_ELEMENTS[elements[0].type].width, percent: common(elements, (element) => Math.round(element.width / HYDRONIC_ELEMENTS[element.type].width * 100)), shown: Math.round(elements[0].width / HYDRONIC_ELEMENTS[elements[0].type].width * 100) }
         : null,
       width: common(elements, (element) => tenth(element.width)),
@@ -64,6 +66,13 @@ export function summarizeSelection(shapes, fittings = [], fallback = {}){
       nameSize: common(labelled, nameSizeOf),
       generics: generics.length,
       fontSize: common(generics, (element) => element.fontSize > 0 ? element.fontSize : HYDRONIC_ELEMENTS[element.type].fontSize),
+      genericExport: common(generics, (element) => element.exportAs ?? "button"),
+      panels: panels.length ? {
+        shape: common(panels, (element) => panelStyle(element).shape),
+        fill: common(panels, (element) => panelStyle(element).fill),
+        stroke: common(panels, (element) => panelStyle(element).stroke),
+        shadow: state(panels, (element) => panelStyle(element).shadow)
+      } : null,
       tanks: tanks.length ? Object.fromEntries(TANK_PROBES.map((probe) => [probe.id, state(tanks, (tank) => !!tank.probes?.[probe.id])])) : null,
       bars: bars.length,
       barMedium: common(bars, (bar) => mediumOf(bar.medium).id),

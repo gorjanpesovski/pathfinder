@@ -1,6 +1,6 @@
 <script>
   import Modal from "@pathfinder/core/components/Modal.svelte";
-  import { nodePath, parseVariableNames } from "@pathfinder/diagram/variables.js";
+  import { nodePath, parseVariableNames, parseVariableSources } from "@pathfinder/diagram/variables.js";
 
   let { names, usage, onadd, onremove, onclear, onclose, prefix = "", onprefix } = $props();
 
@@ -15,7 +15,7 @@
   let linked = $derived(names.filter((name) => usage.has(name)).length);
 
   function add(){
-    onadd(found);
+    onadd(found, parseVariableSources(pasted));
     pasted = "";
   }
 
@@ -41,7 +41,7 @@
     padding: 2px 10px;
     border: 1px solid #cbd5e1;
     border-radius: 6px;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 12px;
     color: #0f172a;
   }
@@ -56,7 +56,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11px;
     color: #475569;
   }
@@ -95,7 +95,7 @@
     border: 1px solid #cbd5e1;
     border-radius: 6px;
     resize: vertical;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11px;
     color: #0f172a;
   }
@@ -154,7 +154,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11.5px;
     color: #0f172a;
   }

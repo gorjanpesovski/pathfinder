@@ -3,6 +3,7 @@ import { HYDRONIC_STYLE } from "@pathfinder/diagram/elements.js";
 import { DRAIN_SVG } from "@pathfinder/diagram/branch.js";
 import { layoutText } from "@pathfinder/core/tools/text.js";
 import { buildScene, showsIn } from "@pathfinder/diagram/scene.js";
+import { panelSvg } from "@pathfinder/diagram/panel.js";
 import { fitTarget, scaleItems, scaleText } from "@pathfinder/diagram/target.js";
 
 export const PGD_VERSION = { ver: "020900744", v: "02.09.00.744" };
@@ -84,6 +85,15 @@ function pumpRingSvg(){
 function pumpArrowSvg(color = PUMP_OFF){
   const shape = `<polygon points="15.25,7.4 47.5,26 15.25,44.6" fill="${color}"/>`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 52 52">${shape}</svg>\n`;
+}
+
+const VALVE_PARTS = ["left", "right", "hub"];
+
+function tintParts(source, ids, color){
+  return source.replace(/<(polygon|circle|rect|path)\b([^>]*)>/g, (tag, name, attrs) => {
+    const id = /\bid="([^"]*)"/.exec(attrs)?.[1];
+    return ids.includes(id) ? `<${name}${attrs.replace(/\bfill="[^"]*"/, `fill="${color}"`)}>` : tag;
+  });
 }
 
 const LED_OFF = "#475569";
@@ -257,6 +267,15 @@ ${variable ? link(variable, floatType, "value") : ""}</object>`);
     image(`pf_${type}`, cleanIcon(source), cx, cy, w, h, rotation);
   };
 
+  const valveImage = (item) => {
+    const source = icons[item.type];
+    if (!source) return false;
+    const clean = cleanIcon(source);
+    image(`pf_${item.type}_off`, tintParts(clean, VALVE_PARTS, PUMP_OFF), item.cx, item.cy, item.width, item.height, item.rotation);
+    image(`pf_${item.type}_on`, tintParts(clean, VALVE_PARTS, PUMP_ON), item.cx, item.cy, item.width, item.height, item.rotation, {}, link(item.variable, "boolean", "visibility"));
+    return true;
+  };
+
   const caption = (item) => label(item.text, item.box.x, item.box.y, item.box.width, item.box.height, item.size, { align: item.anchor === "middle" ? "center" : item.anchor === "end" ? "right" : undefined, bold: item.bold, color: item.color });
 
   const branchPart = (part) => {
@@ -293,6 +312,7 @@ ${variable ? link(variable, floatType, "value") : ""}</object>`);
         image("pf_pump_arrow_on", pumpArrowSvg(PUMP_ON), item.cx, item.cy, item.width, item.height, item.rotation, {}, link(item.variable, "boolean", "visibility"));
         return;
       }
+      if (item.type === "controlValve" && item.variable && valveImage(item)) return;
       if (item.type === "statusLed" && item.variable) {
         ellipse(item.cx, item.cy, item.width, item.height, LED_OFF, LED_OFF, 0, link(item.variable, "boolean", "fill", [LED_OFF, LED_ON]));
         return;
@@ -305,6 +325,10 @@ ${variable ? link(variable, floatType, "value") : ""}</object>`);
       iconImage(item.type, item.cx, item.cy, item.width, item.height, item.rotation);
     },
     branch: (item) => item.parts.forEach(branchPart),
+    panel: (item) => {
+      const style = item.style;
+      image(`pf_panel_${style.shape}_${style.fill.slice(1)}_${style.stroke.slice(1)}_${Math.round(item.width)}x${Math.round(item.height)}`, panelSvg(style, item.width, item.height), item.cx, item.cy, item.width, item.height, item.rotation ?? 0);
+    },
     generic: (item) => {
       image(`pf_generic_${Math.round(item.width)}x${Math.round(item.height)}`, genericSvg(item.width, item.height), item.cx, item.cy, item.width, item.height, item.rotation ?? 0);
       label(item.name, item.cx - item.width / 2, item.cy - item.height / 2, item.width, item.height, item.fontSize, { align: "center", color: "#475569" });

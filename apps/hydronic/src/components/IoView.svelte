@@ -1,12 +1,12 @@
 <script>
   import { base } from "$app/paths";
-  import { IO_KINDS, DATA_TYPES, ioKind, pointVariables, allVariables, manifestXml, importManifest, nextChannel, cleanChannel, cleanName, hasAlarm, alarmsTxt, DI_USES, diUse, ROLES, roleOf, branchInputs, pointBase } from "../io/patterns.js";
+  import { IO_KINDS, DATA_TYPES, ioKind, pointVariables, allVariables, manifestXml, importManifest, nextChannel, cleanChannel, cleanName, hasAlarm, alarmsTxt, DI_USES, diUse, ROLES, roleOf, branchInputs, pointBase, BRANCH_TYPES, branchTypeLabel, branchRoles, requiredRoles, branchTemplate, physicalThermostat, THERMOSTAT_MODES, needsMode } from "../io/patterns.js";
   import { fbdBlocks, clipboardPackage, FBD_FORMATS } from "../io/fbd.js";
   import { branchSolution, branchVariables, solutionLibraries, SOLUTION_FORMATS } from "../io/solution.js";
   import { updateWorksheet, displayLabel, pouName, MASK_COLUMNS } from "../io/mask.js";
   import { portal } from "@pathfinder/core/actions/portal.js";
 
-  let { points = $bindable([]), others = $bindable([]), branches = [], onnotice } = $props();
+  let { points = $bindable([]), others = $bindable([]), branches = [], onnotice, onaddbranch, onupdatebranch, onremovebranch } = $props();
 
   let filter = $state("");
   let selected = $state(new Set());
@@ -92,7 +92,6 @@
   }));
 
   const BRANCH_ROLES = ROLES.filter((role) => !role.station);
-  const BRANCH_TYPES = { Heating: "heating" };
 
   let roleCounts = $derived.by(() => {
     const counts = new Map();
@@ -109,15 +108,74 @@
 
   let outdoor = $derived(points.find((point) => point.kind === "AI" && point.role === "outdoor") ?? null);
 
-  let branchRows = $derived(branches.map((branch) => {
-    const io = branchInputs(points, branch.id);
-    const template = BRANCH_TYPES[branch.type];
-    const problem = !template ? `${branch.type} branches are not available yet`
+  function configLabel(branch){
+    return `${branchTypeLabel(branch.type)} ${branch.valve ? "with a control valve" : "without a control valve"}${branch.thermostat === "virtual" ? " and a virtual safety thermostat" : ""}`;
+  }
+
+  function thermostatMode(branch){
+    if (branch.thermostat) return branch.thermostat;
+    return points.some((point) => point.branch === branch.id && point.role === "thermostat" && point.kind === "DI") ? "physical" : "none";
+  }
+
+  let branchRows = $derived(branches.map((source) => {
+    const branch = { ...source, thermostat: thermostatMode(source) };
+    const template = branchTemplate(branch);
+    const io = branchInputs(points, branch.id, [...requiredRoles(branch), ...(template ? ["outdoor"] : [])]);
+    const roles = branchRoles(branch);
+    const problem = !template ? `${configLabel(branch)} has no c.strategy POU yet`
       : io.duplicates.length ? `Two IO points have the role ${io.duplicates.map((id) => roleOf(id).label).join(", ")}`
       : io.missing.length ? `Missing: ${io.missing.map((id) => roleOf(id).label).join(", ")}`
+      : needsMode(branch) && !branch.mode ? "Link the Heat/cool mode variable"
       : null;
-    return { branch, io, template, problem };
+    return { branch, io, template, roles, problem };
   }));
+
+  let needsOutdoor = $derived(branchRows.some((row) => row.template));
+
+  let modeChoices = $derived.by(() => {
+    const own = [...new Set(others.filter((entry) => entry.dataType === "BOOL" && entry.name).map((entry) => entry.name))];
+    const taken = new Set(own);
+    const io = [...new Set(points.flatMap(pointVariables).filter((entry) => entry.dataType === "BOOL" && entry.name && !taken.has(entry.name)).map((entry) => entry.name))];
+    return { others: own, io };
+  });
+
+  function candidates(role){
+    return points.filter((point) => point.kind === role.kind);
+  }
+
+  function pointLabel(point){
+    return [cleanChannel(point.channel), cleanName(point.name)].filter(Boolean).join(" ") || "Unnamed";
+  }
+
+  function assignRole(branch, roleId, pointId){
+    for (const point of points) if (point.branch === branch.id && point.role === roleId) point.role = null;
+    const point = points.find((entry) => entry.id === pointId);
+    if (!point) return;
+    point.branch = branch.id;
+    point.role = roleId;
+  }
+
+  function setThermostat(branch, mode){
+    if (mode !== "physical") for (const point of points) if (point.branch === branch.id && point.role === "thermostat") point.role = null;
+    onupdatebranch?.(branch.id, { thermostat: mode });
+  }
+
+  function renameBranch(branch, value){
+    const name = cleanName(value);
+    if (name) onupdatebranch?.(branch.id, { name });
+    return name || branch.label;
+  }
+
+  function addBranch(){
+    const branch = onaddbranch?.();
+    if (branch) setTimeout(() => document.querySelector(`[data-branch-name="${branch.id}"]`)?.select(), 0);
+  }
+
+  function removeBranch(row){
+    const count = [...points, ...others].filter((entry) => entry.branch === row.branch.id).length;
+    if (count && !window.confirm(`Remove ${row.branch.label}? Its ${count} row${count === 1 ? "" : "s"} stay in the list without a branch.`)) return;
+    onremovebranch?.(row.branch.id);
+  }
 
   function roleClash(point){
     const role = roleOf(point.role);
@@ -128,13 +186,13 @@
   function addPoint(kind){
     const last = [...points].reverse().find((point) => point.kind === kind);
     const board = last?.board ?? "";
-    const branch = typeof branchFilter === "number" ? branchFilter : null;
+    const branch = branchIds.has(branchFilter) ? branchFilter : null;
     points.push({ id: uid(), kind, board, channel: nextChannel(points, kind, board), name: "", comment: "", branch, ...(kind === "DI" ? { use: "alarm" } : {}) });
     focusLast(`[data-point-name]`);
   }
 
   function addVariable(){
-    others.push({ id: uid(), branch: typeof branchFilter === "number" ? branchFilter : null, name: "", dataType: "BOOL", io: false, protocol: true, ui: true, dev: false, log: false, retain: false, decimals: "", min: "", max: "", initial: "", comment: "" });
+    others.push({ id: uid(), branch: branchIds.has(branchFilter) ? branchFilter : null, name: "", dataType: "BOOL", io: false, protocol: true, ui: true, dev: false, log: false, retain: false, decimals: "", min: "", max: "", initial: "", comment: "" });
     focusLast(`[data-variable-name]`);
   }
 
@@ -193,13 +251,13 @@
   }
 
   async function copyBranch(row){
-    await copyPackage(() => branchSolution(row.template, pouName(row.branch), row.io.names),
+    await copyPackage(() => branchSolution(row.template, pouName(row.branch), { ...row.io.names, ...(row.branch.mode ? { mode: { plain: row.branch.mode, active: row.branch.mode } } : {}) }, { thermostat: physicalThermostat(row.branch) }),
       `Copied the POU ${pouName(row.branch)} · paste it on Programs in c.strategy, then use Copy variables for this branch`, SOLUTION_FORMATS);
   }
 
   async function copyBranchVariables(row){
     try {
-      const list = await branchVariables(row.template);
+      const list = await branchVariables(row.template, { thermostat: physicalThermostat(row.branch) });
       await navigator.clipboard.writeText(manifestXml(list));
       onnotice?.(`Copied ${list.length} variables · paste them into the variable list of the POU ${pouName(row.branch)}`);
     } catch (error) {
@@ -378,7 +436,7 @@
   }
 
   td {
-    padding: 4px 8px;
+    padding: 10px 6px;
     border-bottom: 1px solid #f1f5f9;
     vertical-align: middle;
   }
@@ -394,8 +452,8 @@
   input[type="text"],
   select {
     width: 100%;
-    height: 26px;
-    padding: 2px 6px;
+    height: 30px;
+    padding: 4px 6px;
     border: 1px solid #e2e8f0;
     border-radius: 5px;
     background: #ffffff;
@@ -435,7 +493,7 @@
     padding: 1px 5px;
     border-radius: 4px;
     background: #f1f5f9;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11px;
     color: #475569;
     white-space: nowrap;
@@ -448,8 +506,26 @@
     color: #b91c1c;
   }
 
-  .search {
-    width: 200px;
+  .list-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+  }
+
+  .list-tools .search {
+    width: 260px;
+  }
+
+  .list-tools .count {
+    margin-left: 4px;
+  }
+
+  .add-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .file-input {
@@ -458,8 +534,7 @@
 
   .branch-filter,
   .assign {
-    width: auto;
-    max-width: 200px;
+    width: 180px;
   }
 
   select.missing,
@@ -480,7 +555,7 @@
     padding: 1px 5px;
     border-radius: 4px;
     background: #f1f5f9;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11px;
     color: #475569;
     white-space: nowrap;
@@ -513,9 +588,26 @@
     color: #64748b;
   }
 
-  .branch-label {
+  .branch-scroll {
+    overflow-x: auto;
+  }
+
+  .branch-table {
+    min-width: 1406px;
+  }
+
+  .branch-name {
     font-weight: 600;
-    color: #0f172a;
+  }
+
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .center {
+    text-align: center;
   }
 
   button {
@@ -523,7 +615,7 @@
     padding: 0 10px;
     border: 1px solid #cbd5e1;
     border-radius: 6px;
-    background: #ffffff;
+    background: #f1f5f9;
     font-family: inherit;
     font-size: 12px;
     font-weight: 600;
@@ -538,6 +630,8 @@
   }
 
   button:disabled {
+    border-color: #e2e8f0;
+    background: #f8fafc;
     color: #cbd5e1;
     cursor: not-allowed;
   }
@@ -558,6 +652,7 @@
     height: 26px;
     padding: 0;
     border-color: transparent;
+    background: transparent;
     color: #94a3b8;
   }
 
@@ -627,7 +722,7 @@
     padding: 8px;
     border: 1px solid #cbd5e1;
     border-radius: 6px;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11px;
     resize: vertical;
   }
@@ -660,43 +755,21 @@
 <div class="io-view">
   <div class="bar">
     <h2>IO list</h2>
-    <span class="count">{points.length} IO points · {others.length} other variables · {totalVariables} c.strategy variables</span>
-    <span class="sep" aria-hidden="true"></span>
-    {#each IO_KINDS as kind (kind.id)}
-      <button type="button" onclick={() => addPoint(kind.id)}>+ {kind.label}</button>
-    {/each}
-    <button type="button" onclick={addVariable}>+ Variable</button>
-    <span class="spacer"></span>
-    {#if selected.size}
-      <select class="assign" aria-label="Move the selected rows to a branch"
-              onchange={(event) => {
-                const index = event.currentTarget.selectedIndex;
-                if (index > 0) assignBranch(index === 1 ? "none" : branches[index - 2].id);
-                event.currentTarget.selectedIndex = 0;
-              }}>
-        <option>Move {selected.size} to branch…</option>
-        <option>No branch</option>
-        {#each branches as branch (branch.id)}
-          <option>{branch.label}</option>
-        {/each}
-      </select>
-    {/if}
-    <select class="branch-filter" bind:value={branchFilter} aria-label="Show branch">
-      <option value="all">All branches</option>
-      <option value="none">Not in a branch</option>
-      {#each branches as branch (branch.id)}
-        <option value={branch.id}>{branch.label}</option>
+    <div class="add-group" role="group" aria-label="Add">
+      {#each IO_KINDS as kind (kind.id)}
+        <button type="button" onclick={() => addPoint(kind.id)}>+ {kind.label}</button>
       {/each}
-    </select>
-    <input class="search" type="text" placeholder="Filter" bind:value={filter} aria-label="Filter the list">
-    <button type="button" onclick={startPaste}>Paste from c.strategy</button>
-    <button type="button" disabled={selected.size === 0} onclick={() => copy(true)}>Copy selected variables ({selected.size})</button>
+      <button type="button" onclick={addVariable}>+ Variable</button>
+      <button type="button" onclick={addBranch}>+ Branch</button>
+    </div>
+    <span class="spacer"></span>
+    <button type="button" onclick={startPaste} title="Add variables copied from the c.strategy variable list">Paste from c.strategy</button>
+    <button type="button" onclick={() => worksheetInput?.click()}
+            title="Pick the project's 03_Devices.otws · Pathfinder adds its IO and branch masks and leaves everything else as it is">Update c.mask file…</button>
+    <button type="button" disabled={!allAlarms.length} onclick={() => downloadAlarms(allAlarms)}
+            title="A TXT file with every alarm, for Import in the c.strategy Alarm editor">Download alarms ({allAlarms.length})</button>
     <button type="button" class="primary" disabled={totalVariables === 0} onclick={() => copy(false)}
             title="Every variable in the list, for the c.strategy variable list">Copy variables</button>
-    <button type="button" class="primary" disabled={!allAlarms.length} onclick={() => downloadAlarms(allAlarms)}
-            title="A TXT file with every alarm, for Import in the c.strategy Alarm editor">Download alarms ({allAlarms.length})</button>
-    <button type="button" class="primary" onclick={() => worksheetInput?.click()}
-            title="Pick the project's 03_Devices.otws · Pathfinder adds its IO and branch masks and leaves everything else as it is">Update c.mask file…</button>
     <input class="file-input" type="file" accept=".otws" bind:this={worksheetInput}
            onchange={(event) => { updateMasks(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }}>
   </div>
@@ -710,6 +783,33 @@
   {/if}
 
   <div class="scroll">
+    <div class="list-tools">
+      <input class="search" type="text" placeholder="Filter by name, channel or variable" bind:value={filter} aria-label="Filter the list">
+      <select class="branch-filter" bind:value={branchFilter} aria-label="Show branch">
+        <option value="all">All branches</option>
+        <option value="none">Not in a branch</option>
+        {#each branches as branch (branch.id)}
+          <option value={branch.id}>{branch.label}</option>
+        {/each}
+      </select>
+      <span class="sep" aria-hidden="true"></span>
+      <span class="count">{selected.size ? `${selected.size} selected` : "Tick rows to copy their variables or move them to a branch"}</span>
+      <button type="button" disabled={selected.size === 0} onclick={() => copy(true)}>Copy selected variables</button>
+      <select class="assign" aria-label="Move the selected rows to a branch" disabled={selected.size === 0} value=""
+              onchange={(event) => {
+                const value = event.currentTarget.value;
+                event.currentTarget.value = "";
+                if (value === "none") assignBranch("none");
+                else if (value) assignBranch(branches.find((branch) => String(branch.id) === value)?.id ?? "none");
+              }}>
+        <option value="">Move to branch…</option>
+        <option value="none">No branch</option>
+        {#each branches as branch (branch.id)}
+          <option value={branch.id}>{branch.label}</option>
+        {/each}
+      </select>
+    </div>
+
     {#if points.length === 0 && others.length === 0}
       <div class="empty">No variables yet · add IO points with the buttons above, or paste variables copied from c.strategy</div>
     {/if}
@@ -861,9 +961,11 @@
       </section>
     {/if}
 
-    {#if branches.length}
-      <section>
-        <h3>Branches <span class="count">{branches.length}</span></h3>
+    <section>
+      <h3>
+        Branches <span class="count">{branches.length}</span>
+      </h3>
+      {#if needsOutdoor}
         <p class="station">
           Outdoor temperature:
           {#if outdoor}
@@ -872,59 +974,143 @@
             <span class="missing">not set · give an analog input the role Outdoor temperature</span>
           {/if}
         </p>
-        <table>
+      {/if}
+      {#if branches.length}
+        <div class="branch-scroll">
+        <table class="branch-table">
           <colgroup>
-            <col style="width: 170px">
-            <col style="width: 170px">
-            <col style="width: 90px">
+            <col style="width: 180px">
+            <col style="width: 140px">
+            <col style="width: 96px">
             {#each BRANCH_ROLES as role (role.id)}
-              <col>
+              <col style="width: 140px">
             {/each}
+            <col style="width: 200px">
             <col style="width: 190px">
+            <col style="width: 40px">
           </colgroup>
           <thead>
             <tr>
-              <th>Branch</th>
-              <th title="Name the branch POU in c.strategy exactly like this · the c.mask masks point to it">POU name</th>
+              <th title="Also the name of the branch POU in c.strategy · the c.mask masks point to it">Branch</th>
               <th>Type</th>
+              <th title="A control valve sets the water temperature · without one the branch only runs a pump">Control valve</th>
               {#each BRANCH_ROLES as role (role.id)}
                 <th>{role.label}</th>
               {/each}
+              <th title="Heating and Cooling branches stop while the station runs the opposite mode · Heating + Cooling branches don't need it">Heat/cool mode</th>
+              <th></th>
               <th></th>
             </tr>
           </thead>
           <tbody>
             {#each branchRows as row (row.branch.id)}
               <tr>
-                <td class="branch-label">{row.branch.label}</td>
-                <td><code title={pouName(row.branch)}>{pouName(row.branch)}</code></td>
-                <td>{row.branch.type}</td>
+                <td>
+                  <input type="text" class="branch-name" value={row.branch.label} data-branch-name={row.branch.id} aria-label="Branch name"
+                         title="Also the POU name in c.strategy · {row.branch.drawn ? 'drawn on a Hydronic page' : 'only in the IO list'}"
+                         onchange={(event) => event.currentTarget.value = renameBranch(row.branch, event.currentTarget.value)}
+                         onkeydown={(event) => event.key === "Enter" && event.currentTarget.blur()}>
+                </td>
+                <td>
+                  <select aria-label="Branch type" value={row.branch.type} onchange={(event) => onupdatebranch?.(row.branch.id, { type: event.currentTarget.value })}>
+                    {#each BRANCH_TYPES as type (type.id)}
+                      <option value={type.id}>{type.label}</option>
+                    {/each}
+                  </select>
+                </td>
+                <td class="center">
+                  <input type="checkbox" checked={row.branch.valve} aria-label="Control valve"
+                         onchange={(event) => onupdatebranch?.(row.branch.id, { valve: event.currentTarget.checked })}>
+                </td>
                 {#each BRANCH_ROLES as role (role.id)}
                   {@const point = row.io.found[role.id]}
                   <td>
-                    {#if point}
-                      <code class:clash={row.io.duplicates.includes(role.id)} title={pointBase(point)}>{pointBase(point)}</code>
+                    {#if role.id === "thermostat"}
+                      <div class="stack">
+                        <select aria-label="Safety thermostat type" value={row.branch.thermostat}
+                                title="None · Physical: a thermostat wired to a digital input · Virtual: no IO point"
+                                onchange={(event) => setThermostat(row.branch, event.currentTarget.value)}>
+                          {#each THERMOSTAT_MODES as mode (mode.id)}
+                            <option value={mode.id}>{mode.label}</option>
+                          {/each}
+                        </select>
+                        {#if physicalThermostat(row.branch)}
+                          <select aria-label="Safety thermostat input" class:missing={!point} class:bad={row.io.duplicates.includes(role.id)}
+                                  title={point ? pointBase(point) : "Choose the digital input the thermostat is wired to"}
+                                  value={point?.id ?? ""} onchange={(event) => assignRole(row.branch, role.id, event.currentTarget.value)}>
+                            <option value="">{candidates(role).length ? "choose input" : "no digital inputs"}</option>
+                            {#each candidates(role) as candidate (candidate.id)}
+                              <option value={candidate.id}>{pointLabel(candidate)}</option>
+                            {/each}
+                          </select>
+                        {/if}
+                      </div>
+                    {:else if row.roles.includes(role.id)}
+                      <select aria-label={role.label} class:missing={!point && row.io.missing.includes(role.id)} class:bad={row.io.duplicates.includes(role.id)}
+                              title={point ? pointBase(point) : row.io.missing.includes(role.id) ? "Required for this configuration" : "Optional"}
+                              value={point?.id ?? ""} onchange={(event) => assignRole(row.branch, role.id, event.currentTarget.value)}>
+                        <option value="">{row.io.missing.includes(role.id) ? "missing" : "none"}</option>
+                        {#each candidates(role) as candidate (candidate.id)}
+                          <option value={candidate.id}>{pointLabel(candidate)}</option>
+                        {/each}
+                      </select>
                     {:else}
-                      <span class:missing={role.id !== "thermostat"} class="none">{role.id === "thermostat" ? "none" : "missing"}</span>
+                      <span class="none">—</span>
                     {/if}
                   </td>
                 {/each}
+                <td>
+                  {#if needsMode(row.branch) || row.template}
+                    <select aria-label="Heat/cool mode variable" class:missing={needsMode(row.branch) && !row.branch.mode} value={row.branch.mode ?? ""}
+                            title={row.branch.mode ?? (needsMode(row.branch) ? "The variable that tells heating from cooling mode" : "Optional · without it the POU keeps Hlajenje_Ogrevanje")}
+                            onchange={(event) => onupdatebranch?.(row.branch.id, { mode: event.currentTarget.value || undefined })}>
+                      <option value="">{modeChoices.others.length + modeChoices.io.length ? "choose variable" : "no BOOL variables"}</option>
+                      {#if row.branch.mode && !modeChoices.others.includes(row.branch.mode) && !modeChoices.io.includes(row.branch.mode)}
+                        <option value={row.branch.mode}>{row.branch.mode}</option>
+                      {/if}
+                      {#if modeChoices.others.length}
+                        <optgroup label="Other variables">
+                          {#each modeChoices.others as name (name)}
+                            <option value={name}>{name}</option>
+                          {/each}
+                        </optgroup>
+                      {/if}
+                      {#if modeChoices.io.length}
+                        <optgroup label="IO points">
+                          {#each modeChoices.io as name (name)}
+                            <option value={name}>{name}</option>
+                          {/each}
+                        </optgroup>
+                      {/if}
+                    </select>
+                  {:else}
+                    <span class="none">—</span>
+                  {/if}
+                </td>
                 <td>
                   <div class="branch-actions">
                     <button type="button" class="small" disabled={!!row.problem}
                             title={row.problem ?? `The POU ${pouName(row.branch)} with its blocks · the project needs the libraries ${solutionLibraries(row.template).join(", ")}`}
                             onclick={() => copyBranch(row)}>Copy POU</button>
-                    <button type="button" class="small" disabled={!row.template} title="The POU's local variables, for its variable list in c.strategy"
+                    <button type="button" class="small" disabled={!row.template} title={row.template ? "The POU's local variables, for its variable list in c.strategy" : row.problem}
                             onclick={() => copyBranchVariables(row)}>Copy variables</button>
                   </div>
+                </td>
+                <td>
+                  <button type="button" class="remove" aria-label="Remove branch" disabled={row.branch.drawn}
+                          title={row.branch.drawn ? "Drawn on a Hydronic page · delete it there first" : "Remove the branch"}
+                          onclick={() => removeBranch(row)}>✕</button>
                 </td>
               </tr>
             {/each}
           </tbody>
         </table>
-        <p class="libraries">Copy POU first, pasted on Programs in c.strategy, then Copy variables into that POU's variable list. The project needs the libraries {solutionLibraries("heating").join(" and ")}.</p>
-      </section>
-    {/if}
+        </div>
+        <p class="libraries">Copy POU first, pasted on Programs in c.strategy, then Copy variables into that POU's variable list. The project needs the libraries {solutionLibraries("heating").join(" and ")}. Only Heating with a control valve has a POU so far.</p>
+      {:else}
+        <p class="libraries">No branches yet · add one with + Branch, or draw a branch on a Hydronic page.</p>
+      {/if}
+    </section>
   </div>
 </div>
 

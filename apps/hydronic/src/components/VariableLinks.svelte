@@ -1,7 +1,7 @@
 <script>
   import Modal from "@pathfinder/core/components/Modal.svelte";
 
-  let { title, slots, names, usage, onchange, onmanage, onclose } = $props();
+  let { title, slots, names, usage, onchange, onchoice, onmanage, onclose } = $props();
 
   const LIST_ID = "pathfinder-variable-names";
 
@@ -40,7 +40,7 @@
     padding: 2px 10px;
     border: 1px solid #cbd5e1;
     border-radius: 6px;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 12px;
     color: #0f172a;
   }
@@ -60,6 +60,27 @@
 
   .hint.warn {
     color: #b45309;
+  }
+
+  .choices {
+    grid-column: 2;
+    display: flex;
+    gap: 4px;
+    margin: -4px 0 0 162px;
+  }
+
+  .choices button {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 13px;
+    font-size: 11px;
+    color: #64748b;
+  }
+
+  .choices button.on {
+    border-color: #2563eb;
+    background: #eff6ff;
+    color: #1d4ed8;
   }
 
   .empty {
@@ -110,7 +131,14 @@
         <input type="text" value={slot.value} list={LIST_ID} spellcheck="false" autocomplete="off" placeholder="Not linked"
                onchange={(e) => commit(slot, e.currentTarget.value)} onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
       </label>
-      {#if slot.value && names.length && !names.includes(slot.value)}
+      {#if slot.choices}
+        <div class="choices" role="group" aria-label="{slot.label} values">
+          {#each slot.choices as choice (choice.id)}
+            <button type="button" class:on={slot.choice === choice.id} aria-pressed={slot.choice === choice.id} onclick={() => onchoice?.(choice.id)}>{choice.label}</button>
+          {/each}
+        </div>
+      {/if}
+      {#if slot.value && names.length && !names.includes(slot.value) && !(slot.key === "switch" && slot.value.includes("."))}
         <p class="hint warn">Not in the variable list</p>
       {:else if slot.value && elsewhere(slot)}
         <p class="hint">Also linked to {elsewhere(slot)} other part{elsewhere(slot) === 1 ? "" : "s"}</p>

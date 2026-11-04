@@ -3,6 +3,7 @@ import { ridingPipes } from "@pathfinder/diagram/route.js";
 import { HYDRONIC_ELEMENTS } from "@pathfinder/diagram/elements.js";
 import { transformShape, transformPort, rotating, scaling, mirroring } from "@pathfinder/diagram/transform.js";
 import { dragPointer } from "@pathfinder/core/tools/move.js";
+import { minDoorWidth } from "@pathfinder/floorplan/doors.js";
 
 export function createTransform(ctx){
   function transformGroup(){
@@ -86,6 +87,7 @@ export function createTransform(ctx){
         let sy = handle.includes("n") || handle.includes("s") ? scaleRatio(point.y, start.y, anchor.y) : 1;
         if (corner && (ctx.branchSelected || (textOnly ? next.shiftKey : !next.shiftKey))) sx = sy = Math.max(sx, sy);
         const t = scaling(anchor, sx, sy);
+        t.minDoor = minDoorWidth(ctx.planScale);
         t.textScale = textOnly ? next.shiftKey : true;
         apply(t);
         if (ctx.branchSelected && group) ctx.scaleBranchFittings(group, corner ? sx : 1);

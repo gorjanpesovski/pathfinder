@@ -9,6 +9,7 @@ import { contains } from "@pathfinder/core/tools/align.js";
 export function createPointer(ctx){
   function handleMove(event){
     ctx.pointer = ctx.toCanvas(event);
+    if (ctx.calibration && !ctx.calibration.to) ctx.calibration.hover = ctx.pointer;
     if (!ctx.drawing) return;
     const raw = ctx.toCanvas(event);
     ctx.aim = raw;
@@ -24,6 +25,11 @@ export function createPointer(ctx){
 
   function handleDown(event){
     if (event.button !== 0) return;
+
+    if (ctx.calibration) {
+      ctx.calibrationDown(event);
+      return;
+    }
 
     if (!ctx.drawing) {
       if (ctx.tool === "select" && beginMove(event)) return;
@@ -93,6 +99,19 @@ export function createPointer(ctx){
 
   let lastFittingPress = { key: null, time: 0 };
 
+  let lastKeyedPress = { key: null, time: 0 };
+
+  function repeatPress(event, key){
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      lastKeyedPress = { key: null, time: 0 };
+      return false;
+    }
+    const now = performance.now();
+    const repeated = lastKeyedPress.key === key && now - lastKeyedPress.time < 400;
+    lastKeyedPress = repeated ? { key: null, time: 0 } : { key, time: now };
+    return repeated;
+  }
+
   function beginMove(event){
     const handle = event.target instanceof Element ? event.target.closest("[data-transform]") : null;
     if (handle) {
@@ -102,7 +121,7 @@ export function createPointer(ctx){
     let target = event.target instanceof Element ? event.target.closest("[data-shape-id]") : null;
     let shape = target ? ctx.shapeById(Number(target.dataset.shapeId)) : null;
     if (!shape) return false;
-    const additive = event.ctrlKey || event.metaKey;
+    const additive = (event.ctrlKey || event.metaKey) && !event.altKey;
     const owner = shape.kind === "pipe" && shape.branchOf !== undefined ? ctx.shapeById(shape.branchOf) : null;
     if (owner && !ctx.branchEditing) {
       shape = owner;
@@ -111,14 +130,19 @@ export function createPointer(ctx){
     if (ctx.branchEditing && !isBranch(shape) && shape.branchOf === undefined) ctx.branchEditing = false;
 
     if (target.dataset.furnitureId !== undefined) {
-      ctx.beginFurnitureDrag(event, shape, Number(target.dataset.furnitureId));
+      const part = { kind: "furniture", roomId: shape.id, id: Number(target.dataset.furnitureId) };
+      if (repeatPress(event, `furniture:${shape.id}:${part.id}`)) {
+        ctx.selectAlikeParts(part);
+        return true;
+      }
+      ctx.beginFurnitureDrag(event, shape, part.id);
       return true;
     }
     if (target.dataset.readoutId !== undefined) {
-      ctx.beginReadoutDrag(event, shape, Number(target.dataset.readoutId));
+      ctx.pressLabel(event, { kind: "readout", shapeId: shape.id, fittingId: Number(target.dataset.readoutId) });
       return true;
     }
-    if (target.dataset.fittingId !== undefined && !additive) {
+    if (target.dataset.fittingId !== undefined && !additive && !event.shiftKey) {
       const key = `${shape.id}:${target.dataset.fittingId}`;
       const now = performance.now();
       if (lastFittingPress.key === key && now - lastFittingPress.time < 400) {
@@ -131,24 +155,21 @@ export function createPointer(ctx){
       }
       lastFittingPress = { key, time: now };
     }
-    if (target.dataset.fittingId !== undefined && target.dataset.fittingLabel !== undefined && !additive) {
-      ctx.beginNameDrag(event, shape, Number(target.dataset.fittingId));
+    if (target.dataset.fittingId !== undefined && target.dataset.fittingLabel !== undefined) {
+      ctx.pressLabel(event, { kind: "name", shapeId: shape.id, fittingId: Number(target.dataset.fittingId) });
       return true;
     }
     if (target.dataset.fittingId !== undefined) {
       ctx.beginFittingDrag(event, shape, Number(target.dataset.fittingId));
       return true;
     }
-    if (target.dataset.elementLabel !== undefined && !additive) {
-      const now = performance.now();
-      if (lastPress.id === shape.id && now - lastPress.time < 400) {
-        lastPress = { id: null, time: 0 };
+    if (target.dataset.elementLabel !== undefined) {
+      if (repeatPress(event, `name:${shape.id}`)) {
         ctx.selectShape(shape.id);
         ctx.renamingElementId = shape.id;
         return true;
       }
-      lastPress = { id: shape.id, time: now };
-      ctx.beginNameDrag(event, shape, null);
+      ctx.pressLabel(event, { kind: "name", shapeId: shape.id, fittingId: null });
       return true;
     }
     if (target.dataset.waypointIndex !== undefined) {
@@ -167,16 +188,35 @@ export function createPointer(ctx){
       ctx.beginPipeEdgeDrag(event, shape, Number(target.dataset.pipeEdge));
       return true;
     }
+    const roomLabel = { kind: "room", shapeId: shape.id, fittingId: null };
     if (target.dataset.roomLabel !== undefined) {
-      ctx.beginRoomLabelDrag(event, shape);
+      if (repeatPress(event, `room:${shape.id}`)) {
+        ctx.selectAlikeLabels(roomLabel);
+        return true;
+      }
+      ctx.pressLabel(event, roomLabel);
+      return true;
+    }
+    if (target.dataset.thermostatDot !== undefined) {
+      ctx.beginThermostatDotDrag(event, shape);
       return true;
     }
     if (target.dataset.thermostat !== undefined) {
-      ctx.beginThermostatDrag(event, shape);
+      const key = { kind: "thermostat", shapeId: shape.id, fittingId: null };
+      if (repeatPress(event, `thermostat:${shape.id}`)) {
+        ctx.selectAlikeLabels(key);
+        return true;
+      }
+      ctx.pressLabel(event, key);
       return true;
     }
     if (target.dataset.doorId !== undefined) {
-      ctx.beginDoorDrag(event, shape, Number(target.dataset.doorId));
+      const part = { kind: "door", roomId: shape.id, id: Number(target.dataset.doorId) };
+      if (repeatPress(event, `door:${shape.id}:${part.id}`)) {
+        ctx.selectAlikeParts(part);
+        return true;
+      }
+      ctx.beginDoorDrag(event, shape, part.id);
       return true;
     }
     if (target.dataset.handle) {
@@ -227,11 +267,16 @@ export function createPointer(ctx){
       ctx.renamingElementId = shape.id;
       return true;
     }
+    if (repeated) {
+      ctx.selectAlike(shape);
+      return true;
+    }
 
     const deep = event.altKey && !!shape.groupId;
     const wasSelected = ctx.selectionIds.includes(shape.id) && !deep;
+    const toggleOff = additive && ctx.selectionIds.includes(shape.id);
     if (additive) {
-      if (!ctx.selectShape(shape.id, true)) return true;
+      if (!toggleOff) ctx.selectShape(shape.id, true);
     } else if (deep) {
       ctx.selectShape(shape.id, false, true);
     } else if (!wasSelected) {
@@ -277,7 +322,7 @@ export function createPointer(ctx){
       return { pipe: entry, route, atStart, end, flat, joints, points: structuredClone($state.snapshot(entry.points ?? [])) };
     });
     const keepFittings = ctx.holdFittings(movingIds);
-    const framed = group.filter((entry) => entry.shape.kind !== "pipe").map((entry) => shapeBox(entry.original));
+    const framed = group.filter((entry) => entry.shape.kind !== "pipe" && entry.shape.kind !== "image").map((entry) => shapeBox(entry.original));
     const box = framed.length ? unionBox(framed) : null;
     const step = ctx.snapToGrid ? ctx.gridSize : 1;
     let moved = false;
@@ -302,8 +347,10 @@ export function createPointer(ctx){
         const point = ctx.toCanvas(next);
         if (!point) return;
         const still = Math.hypot(point.x - start.x, point.y - start.y) * ctx.viewport.zoom < 3;
-        const dx = still ? 0 : centre ? ctx.round2(Math.round((centre.x + point.x - start.x) / step) * step - centre.x) : Math.round((point.x - start.x) / step) * step;
-        const dy = still ? 0 : centre ? ctx.round2(Math.round((centre.y + point.y - start.y) / step) * step - centre.y) : Math.round((point.y - start.y) / step) * step;
+        const locked = next.ctrlKey || next.metaKey;
+        const across = Math.abs(point.x - start.x) >= Math.abs(point.y - start.y);
+        const dx = still || (locked && !across) ? 0 : centre ? ctx.round2(Math.round((centre.x + point.x - start.x) / step) * step - centre.x) : Math.round((point.x - start.x) / step) * step;
+        const dy = still || (locked && across) ? 0 : centre ? ctx.round2(Math.round((centre.y + point.y - start.y) / step) * step - centre.y) : Math.round((point.y - start.y) / step) * step;
         let delta = box ? clampDelta(box, dx, dy, ctx.boardWidth, ctx.boardHeight) : { dx, dy };
         if (lonelyBranch) {
           const ends = {};
@@ -332,6 +379,7 @@ export function createPointer(ctx){
       },
       onend: () => {
         ctx.history.endGesture();
+        if (!moved && toggleOff) ctx.selectShape(shape.id, true);
         if (!moved && !additive && wasSelected && (ctx.selectionIds.length > 1 || ctx.fittingGroup.length > 0)) ctx.selectShape(shape.id);
       }
     });

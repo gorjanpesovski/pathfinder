@@ -25,7 +25,7 @@ const AT = {
   meterSame: 400
 };
 
-const SCALE = { pump: 1.05, tempProbe: 0.71, controlValve: 0.56, threeWayValve: 0.56, energyValve: 0.9, checkValve: 0.71, meterSensor: 1 };
+const SCALE = { pump: 1, tempProbe: 0.811, controlValve: 0.672, threeWayValve: 0.672, energyValve: 0.9, checkValve: 0.71, meterSensor: 1 };
 
 const TEXT = { size: 22, gap: 37, lift: 58.4 };
 
@@ -220,7 +220,7 @@ export function rebuildBranch(element, pipes, nextId){
       fittings.push(autoFitting(nextId, "tempProbe", along(element, leg, AT.sensor * k), {
         scale: scaleOf("tempProbe", element),
         readout: previous?.readout ?? (role === "supply" ? "both" : "value"),
-        readoutOffset: previous?.readoutOffset ?? readoutAt(element, role, 20 * scaleOf("tempProbe", element), (previous?.readout ?? (role === "supply" ? "both" : "value")) === "both" ? 138 : 100),
+        readoutOffset: previous?.readoutOffset ?? readoutAt(element, role, HYDRONIC_ELEMENTS.tempProbe.width / 2 * scaleOf("tempProbe", element), (previous?.readout ?? (role === "supply" ? "both" : "value")) === "both" ? 138 : 100),
         ...(previous?.readoutScale ? { readoutScale: previous.readoutScale } : {})
       }));
     }
@@ -235,7 +235,7 @@ export function rebuildBranch(element, pipes, nextId){
         ...(oldValve?.type === type && oldValve.readouts ? { readouts: oldValve.readouts } : {}),
         ...(oldValve?.type === type && oldValve.flip !== undefined ? { flip: oldValve.flip } : {}),
         ...(oldValve?.readoutScale ? { readoutScale: oldValve.readoutScale } : {}),
-        readoutOffset: oldValve?.readoutOffset ?? readoutAt(element, role, type === "energyValve" ? 14 * scaleOf(type, element) : 50 * scaleOf(type, element), 100)
+        readoutOffset: oldValve?.readoutOffset ?? readoutAt(element, role, type === "energyValve" ? 14 * scaleOf(type, element) : 41.667 * scaleOf(type, element), 100)
       }));
     }
     if (valveSide && params.energy_metering) {

@@ -11,13 +11,19 @@ import { loadText, loadFlag, saveText } from "@pathfinder/core/settings.js";
 import { freezePipes } from "@pathfinder/diagram/route.js";
 import { anchorNames, nameFittings } from "@pathfinder/diagram/fittingLabel.js";
 import { migrateBranches } from "@pathfinder/diagram/branch.js";
+import { variableName } from "@pathfinder/diagram/variables.js";
 import { importablePages, shiftIds, imageIdsIn, shiftImageId } from "@pathfinder/core/importPages.js";
 import { APP_DATA, readDocument, blankPart, partText, appLabel } from "./documents.js";
 import { addRecent, takeQueuedOpen } from "$lib/main/recent.js";
 import { preferences } from "$lib/main/preferences.svelte.js";
 
 const CANVAS_FILL = "#FFFFFF";
-const SESSION_KEYS = ["documentName", "canvasWidth", "canvasHeight", "canvasFill", "fileHandle", "fileAccessState", "autosaveFile", "savedHash"];
+function cleanSources(sources){
+  if (!sources || typeof sources !== "object") return {};
+  return Object.fromEntries(Object.entries(sources).filter(([name, raw]) => typeof raw === "string" && raw.trim() && variableName(raw) === name));
+}
+
+const SESSION_KEYS =["documentName", "canvasWidth", "canvasHeight", "canvasFill", "fileHandle", "fileAccessState", "autosaveFile", "savedHash"];
 
 export function createProject(ctx){
   let pickedFileName = null;
@@ -53,9 +59,9 @@ export function createProject(ctx){
       drawing: { lineColor: ctx.lineColor, lineWidth: ctx.lineWidth, rectStroke: ctx.rectStroke, rectFill: ctx.rectFill, rectFilled: ctx.rectFilled },
       rooms: {
         roomFill: ctx.roomFill, roomStroke: ctx.roomStroke, labelColor: ctx.roomLabelColor, floorFill: ctx.floorFill, floorStroke: ctx.floorStroke, categoryColors: $state.snapshot(ctx.categoryColors),
-        furnitureOpacity: ctx.furnitureOpacity, floorWallWidth: ctx.floorWallWidth, roomWallWidth: ctx.roomWallWidth, wallStroke: ctx.wallStroke, wallWidth: ctx.wallWidth
+        furnitureOpacity: ctx.furnitureOpacity, unitsPerMetre: ctx.unitsPerMetre, floorWallWidth: ctx.floorWallWidth, roomWallWidth: ctx.roomWallWidth, wallStroke: ctx.wallStroke, wallWidth: ctx.wallWidth
       },
-      hydronic: { library: ctx.hydronicLibrary, nodePrefix: ctx.nodePrefix, pgdPrefix: ctx.pgdPrefix, pgdFloat: ctx.pgdFloat, targets: $state.snapshot(ctx.exportTargets) },
+      hydronic: { library: ctx.hydronicLibrary, nodePrefix: ctx.nodePrefix, pgdPrefix: ctx.pgdPrefix, pgdFloat: ctx.pgdFloat, targets: $state.snapshot(ctx.exportTargets), flowColours: ctx.flowColours, variableSources: $state.snapshot(ctx.variableSources) },
       wiring: { paper: ctx.wiringPaper }
     };
   }
@@ -85,6 +91,7 @@ export function createProject(ctx){
     ctx.floorStroke = text(rooms.floorStroke, ROOM_STYLE.floorStroke);
     ctx.categoryColors = rooms.categoryColors && typeof rooms.categoryColors === "object" ? { ...defaultCategoryColors(), ...rooms.categoryColors } : defaultCategoryColors();
     ctx.furnitureOpacity = number(rooms.furnitureOpacity, 0.5);
+    ctx.unitsPerMetre = rooms.unitsPerMetre > 0 ? rooms.unitsPerMetre : 100;
     ctx.floorWallWidth = number(rooms.floorWallWidth, ROOM_STYLE.floorWidth);
     ctx.roomWallWidth = number(rooms.roomWallWidth, ROOM_STYLE.roomWidth);
     ctx.wallStroke = text(rooms.wallStroke, WALL_STYLE.stroke);
@@ -94,6 +101,8 @@ export function createProject(ctx){
     ctx.pgdPrefix = typeof settings?.hydronic?.pgdPrefix === "string" ? settings.hydronic.pgdPrefix : preferences.pgdPrefix;
     ctx.exportTargets = targetsOf(settings?.hydronic?.targets);
     ctx.pgdFloat = text(settings?.hydronic?.pgdFloat, preferences.pgdFloat);
+    ctx.flowColours = flag(settings?.hydronic?.flowColours, false);
+    ctx.variableSources = cleanSources(settings?.hydronic?.variableSources);
     ctx.wiringPaper = PAPERS[settings?.wiring?.paper] ? settings.wiring.paper : preferences.paper;
   }
 
@@ -120,7 +129,7 @@ export function createProject(ctx){
       settings: projectSettings(),
       images: withImages ? usedImages(content) : null
     };
-    if (owns("io")) body.io = { points: $state.snapshot(ctx.ioPoints), others: $state.snapshot(ctx.ioOthers) };
+    if (owns("io")) body.io = { points: $state.snapshot(ctx.ioPoints), others: $state.snapshot(ctx.ioOthers), branches: $state.snapshot(ctx.ioBranchList) };
     if (owns("variables")) body.variables = $state.snapshot(ctx.variableNames);
     if (owns("wiring")) body.wiring = { power: $state.snapshot(ctx.powerList), control: $state.snapshot(ctx.controlList) };
     return serializeDocument(ctx.app, body);
@@ -178,8 +187,9 @@ export function createProject(ctx){
     if (owns("io")) {
       ctx.ioPoints = part.io?.points ?? [];
       ctx.ioOthers = part.io?.others ?? [];
+      ctx.ioBranchList = part.io?.branches ?? [];
     }
-    if (owns("variables")) ctx.variableNames = part.variables ?? [];
+    if (owns("variables")) ctx.variableNames = [...new Set((part.variables ?? []).map(variableName).filter(Boolean))];
     if (owns("wiring")) {
       ctx.powerList = normalizePower(part.wiring?.power);
       ctx.controlList = normalizeControl(part.wiring?.control);
@@ -482,7 +492,7 @@ export function createProject(ctx){
 
   function newProject(){
     const content = appContent(ctx.app);
-    const filled = (content.shapes?.length ?? 0) > 0 || Boolean(content.pages?.list.some((page) => page.shapes.length)) || (owns("io") && ctx.ioPoints.length > 0);
+    const filled = (content.shapes?.length ?? 0) > 0 || Boolean(content.pages?.list.some((page) => page.shapes.length)) || (owns("io") && (ctx.ioPoints.length > 0 || ctx.ioBranchList.length > 0));
     const pending = ctx.unsaved && filled && !(ctx.autosaveFile && ctx.fileHandle && ctx.fileAccessState === "granted");
     if (pending && !window.confirm(`Start a new ${ctx.currentApp.label} file? Unsaved changes in "${ctx.projectTitle}" will be lost.`)) return;
     applyDocument(blankPart(ctx.app));

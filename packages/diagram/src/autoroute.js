@@ -1,5 +1,5 @@
 import { HYDRONIC_ELEMENTS } from "./elements.js";
-import { computeRoutes, endpointPose, freezeRoute, routeAnchors } from "./route.js";
+import { computeRoutes, freezeRoute, pipeEndPose, routeAnchors } from "./route.js";
 
 const STUB = 20;
 const PAD = 16;
@@ -145,8 +145,8 @@ export function tidyPipe(shapes, pipeId){
   const host = (id) => routes.get(id) ?? null;
   const current = routes.get(pipe.id);
   if (!current) return null;
-  const start = endpointPose(pipe.from, byId, host, current[1]);
-  const end = endpointPose(pipe.to, byId, host, current[current.length - 2]);
+  const start = pipeEndPose(pipe, "from", byId, host, current[1]);
+  const end = pipeEndPose(pipe, "to", byId, host, current[current.length - 2]);
   if (!start || !end) return null;
   const obstacles = obstaclesOf(shapes);
   const a = lead(start);

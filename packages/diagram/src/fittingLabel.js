@@ -46,7 +46,7 @@ export function namePlaces(shapes, routes, readouts = new Map()){
   const obstacles = [];
   const named = [];
   for (const shape of shapes) {
-    if (shape.kind === "equipment" && HYDRONIC_ELEMENTS[shape.type]) obstacles.push({ x: shape.x, y: shape.y, width: shape.width, height: shape.height, weight: 2 });
+    if (shape.kind === "equipment" && HYDRONIC_ELEMENTS[shape.type] && !HYDRONIC_ELEMENTS[shape.type].overlay) obstacles.push({ x: shape.x, y: shape.y, width: shape.width, height: shape.height, weight: 2 });
     const route = shape.kind === "pipe" ? routes.get(shape.id) : null;
     if (!route) continue;
     obstacles.push(...lineBoxes(route, (shape.width ?? 8) + 6).map((box) => ({ ...box, weight: 40 })));

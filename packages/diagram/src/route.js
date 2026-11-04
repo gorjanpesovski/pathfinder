@@ -140,6 +140,7 @@ export function fittingSpot(route, fitting){
 }
 
 export function fittingRotation(route, fitting, point = routePoint(route, fitting.t)){
+  if (Number.isFinite(fitting.rotation)) return fitting.rotation;
   const legs = fitting.leg ? cornerLegs(route, point) : null;
   const angle = legs ? heading(fitting.leg === "after" ? legs.outgoing : legs.incoming) : point.angle;
   return orientAngle(fitting.type, angle, fitting.flip);
@@ -311,10 +312,29 @@ export function manhattanRoute(start, waypoints = [], end = null){
   return simplify(points.map((point) => ({ x: round(point.x), y: round(point.y) })));
 }
 
+function jointValve(pipe, end){
+  if (!isFreeEnd(pipe[end])) return null;
+  return (pipe.fittings ?? []).find((fitting) => HYDRONIC_ELEMENTS[fitting.type]?.junction && Number.isFinite(fitting.rotation)
+    && (end === "to" ? fitting.t >= 1 : fitting.t <= 0)) ?? null;
+}
+
+function jointPose(pose, valve, aim){
+  if (!valve || !pose || !aim) return pose;
+  const dx = aim.x - pose.point.x;
+  const dy = aim.y - pose.point.y;
+  if (!dx && !dy) return pose;
+  const normal = valvePorts(valve.rotation).reduce((best, port) => port.x * dx + port.y * dy > best.x * dx + best.y * dy ? port : best);
+  return { point: pose.point, normal };
+}
+
+export function pipeEndPose(pipe, key, byId, hostRoute, toward){
+  return jointPose(endpointPose(pipe[key], byId, hostRoute, toward), jointValve(pipe, key), toward);
+}
+
 export function pipeRoute(pipe, byId, hostRoute = null){
   const points = pipe.points ?? [];
-  const start = endpointPose(pipe.from, byId, hostRoute, points[0] ?? rawPoint(pipe.to, byId));
-  const end = endpointPose(pipe.to, byId, hostRoute, points[points.length - 1] ?? rawPoint(pipe.from, byId));
+  const start = pipeEndPose(pipe, "from", byId, hostRoute, points[0] ?? rawPoint(pipe.to, byId));
+  const end = pipeEndPose(pipe, "to", byId, hostRoute, points[points.length - 1] ?? rawPoint(pipe.from, byId));
   if (!start || !end) return null;
   if (pipe.branchOf !== undefined && (pipe.role === "supply" || pipe.role === "return")) {
     const port = start.normal ? start : end;
@@ -460,19 +480,18 @@ export function pipeCrossings(ordered){
   return list;
 }
 
-export function arrowMarks(route, avoid = [], clearance = 40, minLength = 100){
-  const marks = [];
-  for (const segment of segments(route)) {
-    if (segment.length < minLength) continue;
-    for (const fraction of [0.5, 0.35, 0.65, 0.25, 0.75]) {
-      const x = segment.a.x + (segment.b.x - segment.a.x) * fraction;
-      const y = segment.a.y + (segment.b.y - segment.a.y) * fraction;
-      if (avoid.some((spot) => Math.hypot(spot.x - x, spot.y - y) < (spot.radius ?? clearance))) continue;
-      marks.push({ x: round(x), y: round(y), angle: Math.round(segment.angle) });
-      break;
-    }
+export function routeSegments(route){
+  return segments(route);
+}
+
+export function segmentMark(segment, avoid = [], clearance = 40){
+  for (const fraction of [0.5, 0.35, 0.65, 0.25, 0.75]) {
+    const x = segment.a.x + (segment.b.x - segment.a.x) * fraction;
+    const y = segment.a.y + (segment.b.y - segment.a.y) * fraction;
+    if (avoid.some((spot) => Math.hypot(spot.x - x, spot.y - y) < (spot.radius ?? clearance))) continue;
+    return { x: round(x), y: round(y), angle: Math.round(segment.angle) };
   }
-  return marks;
+  return null;
 }
 
 export function arrowPoints(mark, size){

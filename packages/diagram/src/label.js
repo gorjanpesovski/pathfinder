@@ -1,6 +1,6 @@
 import { HYDRONIC_ELEMENTS } from "./elements.js";
 
-export const NAME_SIZE = 13;
+export const NAME_SIZE = 16;
 
 const LINE = 18;
 const GLYPH = 0.56;

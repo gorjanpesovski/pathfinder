@@ -44,6 +44,12 @@ export default defineConfig({
 		__APP_VERSIONS__: JSON.stringify(appVersions())
 	},
 
+	server: {
+		fs: {
+			allow: ['apps', 'packages']
+		}
+	},
+
 	plugins: [
 		sveltekit({
 			compilerOptions: {

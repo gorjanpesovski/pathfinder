@@ -15,15 +15,17 @@
   import VertexHandles from "@pathfinder/core/components/VertexHandles.svelte";
   import ToolOptions from "$lib/editor/components/ToolOptions.svelte";
   import RoomNameEditor from "@pathfinder/floorplan/components/RoomNameEditor.svelte";
+  import RoomLabelLayer from "@pathfinder/floorplan/components/RoomLabelLayer.svelte";
   import TextLayer from "@pathfinder/core/components/TextLayer.svelte";
   import TextEditor from "@pathfinder/core/components/TextEditor.svelte";
   import RichTextEditor from "@pathfinder/core/components/RichTextEditor.svelte";
   import PenPreview from "@pathfinder/floorplan/components/PenPreview.svelte";
   import { maxCornerRadius } from "@pathfinder/core/tools/polygon.js";
-  import { isRoomTool, roomKindLabel, roomLabelPoint, ROOM_STYLE } from "@pathfinder/floorplan/rooms.js";
+  import { isRoomTool, roomKindLabel, roomLabelPoint, ROOM_STYLE, thermostatRect, thermostatGlobalScale } from "@pathfinder/floorplan/rooms.js";
   import { History } from "@pathfinder/core/history.svelte.js";
   import { ROOM_CATEGORIES, defaultCategoryColors } from "@pathfinder/floorplan/categories.js";
-  import { maxDoorWidth, MIN_DOOR_WIDTH, DOOR_ELEMENTS, isDoorElement } from "@pathfinder/floorplan/doors.js";
+  import { maxDoorWidth, minDoorWidth, DOOR_ELEMENTS, isDoorElement } from "@pathfinder/floorplan/doors.js";
+  import { DEFAULT_UNITS_PER_METRE, offScale } from "@pathfinder/floorplan/scale.js";
   import DoorLayer from "@pathfinder/floorplan/components/DoorLayer.svelte";
   import ImageLayer from "@pathfinder/core/components/ImageLayer.svelte";
   import TransformFrame from "@pathfinder/core/components/TransformFrame.svelte";
@@ -34,14 +36,13 @@
   import PlacementGhost from "@pathfinder/floorplan/components/PlacementGhost.svelte";
   import ThermostatLayer from "@pathfinder/floorplan/components/ThermostatLayer.svelte";
   import WallLayer from "@pathfinder/floorplan/components/WallLayer.svelte";
-  import ActivityBar from "@pathfinder/core/components/ActivityBar.svelte";
   import CanvasNotice from "@pathfinder/core/components/CanvasNotice.svelte";
   import { WALL_STYLE } from "@pathfinder/floorplan/walls.js";
-  import { APPS, appById, GENERAL_TOOLS } from "$lib/editor/apps.js";
+  import { appById, GENERAL_TOOLS } from "$lib/editor/apps.js";
   import HydronicLayer from "@pathfinder/diagram/components/HydronicLayer.svelte";
   import PageTabs from "@pathfinder/core/components/PageTabs.svelte";
   import { HYDRONIC_ELEMENTS, HYDRONIC_STYLE, DEFAULT_MEDIUM, DEFAULT_PROTOCOL, DEFAULT_WIRE, familyOf, mediumOf, isHydronicType, isInlineType, isDeviceType, hydronicLabel } from "@pathfinder/diagram/elements.js";
-  import { isBranch, branchParams, ownedPipes, branchPipeIds } from "@pathfinder/diagram/branch.js";
+  import { isBranch, ownedPipes, branchPipeIds } from "@pathfinder/diagram/branch.js";
   import DeviceBatch from "@pathfinder/network/components/DeviceBatch.svelte";
   import RegisterEditor from "@pathfinder/network/components/RegisterEditor.svelte";
   import { readoutLayout, readoutSpec } from "@pathfinder/diagram/readout.js";
@@ -55,7 +56,10 @@
   import VariablePanel from "@pathfinder/hydronic/components/VariablePanel.svelte";
   import ArrangeMenu from "@pathfinder/core/components/ArrangeMenu.svelte";
   import VariableLinks from "@pathfinder/hydronic/components/VariableLinks.svelte";
-  import { elementSlots, fittingSlots, variableUsage } from "@pathfinder/diagram/variables.js";
+  import FlowLinks from "@pathfinder/hydronic/components/FlowLinks.svelte";
+  import { autoLinks, flowKind, flowSources, pipeLinks } from "@pathfinder/diagram/flow.js";
+  import { splitPipe, splitPoints } from "@pathfinder/diagram/split.js";
+  import { elementSlots, fittingSlots, setSwitchMode, variableUsage } from "@pathfinder/diagram/variables.js";
   import ProjectCrumb from "@pathfinder/core/components/ProjectCrumb.svelte";
   import IoView from "@pathfinder/hydronic/components/IoView.svelte";
   import ConnectExport from "@pathfinder/network/components/ConnectExport.svelte";
@@ -78,6 +82,7 @@
   import { createSelection } from "$lib/editor/selection.svelte.js";
   import { createTransform } from "$lib/editor/transform.svelte.js";
   import { createPointer } from "$lib/editor/pointer.svelte.js";
+  import { createLabels } from "$lib/editor/labels.svelte.js";
   import { createClipboard } from "$lib/editor/clipboard.svelte.js";
   import { createImages } from "$lib/editor/images.js";
   import { createText } from "$lib/editor/text.svelte.js";
@@ -92,7 +97,7 @@
   import { createElements } from "@pathfinder/diagram/editor/elements.js";
   import { createBranches } from "@pathfinder/hydronic/branches.svelte.js";
   import { createVariableLinks } from "@pathfinder/hydronic/variableLinks.js";
-  import { createPgdExport } from "@pathfinder/hydronic/exports.js";
+  import { createMasksExport, createPgdExport } from "@pathfinder/hydronic/exports.js";
   import { createNetwork } from "@pathfinder/network/editor.svelte.js";
   import { createWiring } from "@pathfinder/wiring/editor.svelte.js";
 
@@ -139,6 +144,11 @@
     set floorStroke(value){ floorStroke = value; },
     get categoryColors(){ return categoryColors; },
     set categoryColors(value){ categoryColors = value; },
+    get unitsPerMetre(){ return unitsPerMetre; },
+    set unitsPerMetre(value){ unitsPerMetre = value; },
+    get planScale(){ return planScale; },
+    get calibration(){ return calibration; },
+    set calibration(value){ calibration = value; },
     get furnitureOpacity(){ return furnitureOpacity; },
     set furnitureOpacity(value){ furnitureOpacity = value; },
     get floorWallWidth(){ return floorWallWidth; },
@@ -257,6 +267,8 @@
     get exportTargets(){ return exportTargets; },
     set exportTargets(value){ exportTargets = value; },
     get pgdFloat(){ return pgdFloat; },
+    get flowColours(){ return flowColours; },
+    set flowColours(value){ flowColours = value; },
     set pgdFloat(value){ pgdFloat = value; },
     get freshPipes(){ return freshPipes; },
     set freshPipes(value){ freshPipes = value; },
@@ -264,6 +276,8 @@
     set selectedFitting(value){ selectedFitting = value; },
     get extraFittings(){ return extraFittings; },
     set extraFittings(value){ extraFittings = value; },
+    get selectedLabels(){ return selectedLabels; },
+    set selectedLabels(value){ selectedLabels = value; },
     get hydronicStyle(){ return hydronicStyle; },
     get shapeIndex(){ return shapeIndex; },
     get pipeRoutes(){ return pipeRoutes; },
@@ -303,6 +317,8 @@
     set documents(value){ documents = value; },
     get variableNames(){ return variableNames; },
     set variableNames(value){ variableNames = value; },
+    get variableSources(){ return variableSources; },
+    set variableSources(value){ variableSources = value; },
     get PAGED_APPS(){ return PAGED_APPS; },
     get pageSets(){ return pageSets; },
     set pageSets(value){ pageSets = value; },
@@ -312,6 +328,8 @@
     set ioPoints(value){ ioPoints = value; },
     get ioOthers(){ return ioOthers; },
     set ioOthers(value){ ioOthers = value; },
+    get ioBranchList(){ return ioBranchList; },
+    set ioBranchList(value){ ioBranchList = value; },
     get ioOpen(){ return ioOpen; },
     set ioOpen(value){ ioOpen = value; },
     get ioVisible(){ return ioVisible; },
@@ -359,6 +377,7 @@
   const { shapeById, selectShape, selectionUnits, unitBox, groupSelection, ungroupSelection, commonValue, reorderSelection, openArrange, alignSelection, distributeSelection, lockSelection, pickTool, deleteSelected, removeShape } = Object.assign(ctx, createSelection(ctx));
   const { rotateSelection, flipSelection } = Object.assign(ctx, createTransform(ctx));
   const { handleMove, handleLeave, handleDown, commit } = Object.assign(ctx, createPointer(ctx));
+  const { labelArrange } = Object.assign(ctx, createLabels(ctx));
   const { handleCopy, handleCut, handlePaste } = Object.assign(ctx, createClipboard(ctx));
   const { openImagePicker, readImage, fitImage, setImageOpacity } = Object.assign(ctx, createImages(ctx));
   const { commitText, cancelText, editSelectedText, setTextStyle } = Object.assign(ctx, createText(ctx));
@@ -367,13 +386,14 @@
   const { confirmSave, currentDocument, projectHash, autosaveToFile, resumeAutosave, setAutosaveFile, saveProject, saveProjectAs, downloadProject, importPages, newProject, openDrawing, renameProject, clearAll, startProject, queueAutosave, untitledName } = Object.assign(ctx, createProject(ctx));
   const { handleKeydown } = Object.assign(ctx, createKeyboard(ctx));
   const { startExport, confirmAtvise } = Object.assign(ctx, createExports(ctx));
-  const { cornerCurved, edgeHiddenState, hideEdges, setShapeKind, showRoomNames, setLabelSize, setCornerRadius, pointGroup, thermostatState, setThermostat, resolvePart, partBox, removeParts, commonCategory, setCategory, placeDoors, updateDoor, removeDoor, furnishSelected, clearFurniture, furnishOffices, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, setRoomName, commitRename, commitRoomName } = Object.assign(ctx, createFloorplan(ctx));
+  const { cornerCurved, edgeHiddenState, hideEdges, setShapeKind, showRoomNames, setLabelSize, setCornerRadius, pointGroup, thermostatState, leaderState, setThermostatLeader, setThermostat, setThermostatSize, resolvePart, partBox, removeParts, commonCategory, setCategory, placeDoors, updateDoor, removeDoor, furnishSelected, clearFurniture, furnishOffices, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, startCalibration, cancelCalibration, commitCalibration, resizeDoorsAndFurniture, setRoomName, commitRename, commitRoomName } = Object.assign(ctx, createFloorplan(ctx));
   const { routeBox, pipeTargetAt, setPipeWidth, setMedium, reversePipes, tidyPipes, pipeLayer } = Object.assign(ctx, createPipes(ctx));
   const { setFittingReadout, setMeterReadout, resetReadoutPosition, setFittingName, setReadoutScale, setFittingScale, setFittingNameSize, turnFitting, flipFitting, commitFittingRename } = Object.assign(ctx, createFittings(ctx));
-  const { selectedElements, setElementSize, toggleTankProbe, setNameSize, centred, resetElementSize, rotateElements, hydronicPlacement, commitElementRename } = Object.assign(ctx, createElements(ctx));
-  const { setBranchName, setBranchParam } = Object.assign(ctx, createBranches(ctx));
+  const { selectedElements, setElementSize, toggleTankProbe, setPanelStyle, setGenericExport, setNameSize, centred, resetElementSize, rotateElements, hydronicPlacement, commitElementRename } = Object.assign(ctx, createElements(ctx));
+  const { setBranchName, setBranchParam, drawnBranchIds, syncIoBranches, addIoBranch, updateIoBranch, removeIoBranch, linkBranch } = Object.assign(ctx, createBranches(ctx));
   const { addVariables, linkVariable, variableOver, variableLeave, variableDrop } = Object.assign(ctx, createVariableLinks(ctx));
   const { copyPgd, downloadPgdImages } = Object.assign(ctx, createPgdExport(ctx));
+  const { exportMasksInto, exportMasksNew } = Object.assign(ctx, createMasksExport(ctx));
   const { commitDescription, connectSelected, saveRegisters, addDevices, setDeviceParam } = Object.assign(ctx, createNetwork(ctx));
   const { showSheet, drawPowerPages, listFields, editFromDrawing, resetFromDrawing, generateWiring, printWiring, exportDxf, pickIoSource } = Object.assign(ctx, createWiring(ctx));
 
@@ -411,6 +431,12 @@
   let floorStroke = $state(ROOM_STYLE.floorStroke);
   let categoryColors = $state(defaultCategoryColors());
   let furnitureOpacity = $state(0.5);
+  let unitsPerMetre = $state(DEFAULT_UNITS_PER_METRE);
+  let planScale = $derived(unitsPerMetre > 0 ? unitsPerMetre / DEFAULT_UNITS_PER_METRE : 1);
+  let calibration = $state(null);
+  let calibrationEnd = $derived(calibration?.from ? calibration.to ?? calibration.hover ?? null : null);
+  let calibrationPosition = $derived(calibration?.to ? viewport.toScreen({ x: (calibration.from.x + calibration.to.x) / 2, y: (calibration.from.y + calibration.to.y) / 2 }) : null);
+  let staleScale = $derived(app === "floorplan" ? offScale(shapes, planScale) : 0);
   let floorWallWidth = $state(ROOM_STYLE.floorWidth);
   let roomWallWidth = $state(ROOM_STYLE.roomWidth);
   let wallStroke = $state(WALL_STYLE.stroke);
@@ -425,7 +451,6 @@
     wallWidth: wallWidth || WALL_STYLE.width
   });
   let showToolHints = $derived(preferences.toolHints);
-  let viewsOnHover = $derived(preferences.viewsOnHover);
   let preferencesOpen = $state(false);
   let elementsOpen = $state(loadFlag("pathfinder.elementsOpen", false));
   $effect(() => saveFlag("pathfinder.elementsOpen", elementsOpen));
@@ -544,6 +569,7 @@
       canGroup: unitCount >= 2,
       canUngroup: selectedShapes.some((entry) => entry.groupId),
       thermostat: thermostatState(selectedShapes),
+      leader: leaderState(selectedShapes),
       nameShown: (() => {
         const rooms = selectedShapes.filter((entry) => entry.kind === "room");
         const shown = rooms.filter((entry) => !entry.hideName).length;
@@ -585,14 +611,44 @@
   let arrangeMenu = $state(null);
 
   let arrangeContext = $derived.by(() => {
+    const context = arrangeOptions();
+    return context && arrangeMenu?.split ? { ...context, split: true } : context;
+  });
+
+  function arrangeOptions(){
     if (!arrangeMenu) return null;
+    if (arrangeMenu.mode === "split") return arrangeMenu.split ? { mode: "split" } : null;
     if (arrangeMenu.mode === "shapes" && selection) {
       return { mode: "shapes", canAlign: selection.canAlign, canDistribute: selection.canDistribute, canGroup: selection.canGroup, canUngroup: selection.canUngroup, alignTarget: selection.alignTarget };
     }
     if (arrangeMenu.mode === "parts" && partGroup.length) return { mode: "parts", canAlign: true, canDistribute: partGroup.length >= 3, alignTarget: partGroup.length > 1 ? "the selection" : "" };
+    if (arrangeMenu.mode === "labels" && selectedLabels.length) return labelArrange();
     if (arrangeMenu.mode === "fittings" && fittingGroup.length > 1) return { mode: "fittings", canAlign: true, canDistribute: fittingGroup.length >= 3, alignTarget: "the selection" };
     return null;
-  });
+  }
+
+  function splitTargetAt(point){
+    if (app !== "hydronic") return null;
+    const radius = Math.max(8, 12 / viewport.zoom);
+    let best = null;
+    for (const pipe of shapes) {
+      if (pipe.kind !== "pipe" || pipe.locked) continue;
+      for (const target of splitPoints(shapes, pipeRoutes, pipe)) {
+        const gap = Math.hypot(target.x - point.x, target.y - point.y);
+        if (gap <= radius && (!best || gap < best.gap)) best = { ...target, gap };
+      }
+    }
+    return best;
+  }
+
+  function splitAt(target){
+    if (!target) return;
+    shapes = splitPipe($state.snapshot(shapes), pipeRoutes, target, nextId++);
+    selectedId = null;
+    ctx.clearSubSelection();
+  }
+
+  Object.assign(ctx, { splitTargetAt });
 
   let targetChoice = $state(null);
   let shapeTarget = $derived(targetChoice ?? (shapes.length === 0 ? "floor" : "room"));
@@ -630,8 +686,30 @@
     hinge: commonValue(doorGroup.map((part) => part.item.hinge)),
     swing: commonValue(doorGroup.map((part) => part.item.swing)),
     width: commonValue(doorGroup.map((part) => part.item.width)),
-    maxWidth: Math.max(MIN_DOOR_WIDTH, Math.min(...doorGroup.map((part) => maxDoorWidth(part.room, part.item.edge))))
+    minWidth: minDoorWidth(planScale),
+    maxWidth: Math.max(minDoorWidth(planScale), Math.min(...doorGroup.map((part) => maxDoorWidth(part.room, part.item.edge, planScale))))
   } : null);
+
+  let roomLabelOptions = $derived.by(() => {
+    if (app !== "floorplan" || selectionIds.length) return null;
+    const rooms = selectedLabels.filter((key) => key.kind === "room").map((key) => shapeById(key.shapeId)).filter(Boolean);
+    return rooms.length ? { count: rooms.length, labelSize: commonValue(rooms.map((room) => room.labelSize ?? roomStyle.labelSize)) } : null;
+  });
+
+  let thermostatOptions = $derived.by(() => {
+    if (app !== "floorplan" || selectionIds.length) return null;
+    const rooms = selectedLabels.filter((key) => key.kind === "thermostat").map((key) => shapeById(key.shapeId)).filter((room) => room?.regulated);
+    if (!rooms.length) return null;
+    const shared = thermostatGlobalScale(shapes, roomStyle);
+    const named = rooms.filter((room) => !room.hideName).length;
+    return {
+      count: rooms.length,
+      size: commonValue(rooms.map((room) => Math.round(thermostatRect(room, roomStyle, shared).scale * 100))),
+      manual: rooms.some((room) => room.thermostatScale > 0),
+      leader: leaderState(rooms),
+      nameShown: named === 0 ? "none" : named === rooms.length ? "all" : "mixed"
+    };
+  });
 
   let doorsPlaced = $state(null);
 
@@ -659,7 +737,7 @@
     if (isHydronicType(placing.type)) return hydronicPlacement(placing.type, isInlineType(placing.type) ? aim ?? cursor : cursor);
     if (isDoorElement(placing.type)) return doorPlacement(cursor, DOOR_ELEMENTS[placing.type]);
     const room = roomAt(cursor);
-    let item = newFurniture(placing.type, cursor.x, cursor.y, placing.rotation);
+    let item = newFurniture(placing.type, cursor.x, cursor.y, placing.rotation, planScale);
     if (room && placing.auto && FURNITURE[placing.type].wall) item = snapFurnitureToWall(room, item);
     return { kind: "furniture", room, item, valid: !!room && furnitureFits(room, item) };
   });
@@ -694,9 +772,11 @@
   let pgdPrefix = $state(PGD_TAGS.prefix);
   let exportTargets = $state(targetsOf(null));
   let pgdFloat = $state(PGD_TAGS.float);
+  let flowColours = $state(false);
   let freshPipes = $state([]);
   let selectedFitting = $state(null);
   let extraFittings = $state([]);
+  let selectedLabels = $state([]);
   let hydronicStyle = $derived({ ...HYDRONIC_STYLE, library: hydronicLibrary, nodePrefix, background: canvasFill, native: ICON_SIZES, bounds: { width: boardWidth, height: boardHeight }, paper });
   let shapeIndex = $derived(new Map(shapes.map((shape) => [shape.id, shape])));
   let pipeRoutes = $derived(computeRoutes(shapes));
@@ -814,7 +894,7 @@
 
   let turnable = $derived(fittingGroup.filter(({ pipe, fitting }) => {
     const route = pipeRoutes.get(pipe.id);
-    return HYDRONIC_ELEMENTS[fitting.type]?.junction && route && cornerLegs(route, routePoint(route, fitting.t));
+    return HYDRONIC_ELEMENTS[fitting.type]?.junction && route && (cornerLegs(route, routePoint(route, fitting.t)) || ctx.jointEnd(pipe, fitting));
   }));
 
   let renamingId = $state(null);
@@ -844,17 +924,28 @@
 
   let documents = {};
   let variableNames = $state([]);
+  let variableSources = $state({});
   const PAGED_APPS = ["floorplan", "hydronic", "network"];
   let pageSets = $state({});
   let pageSet = $derived(PAGED_APPS.includes(app) ? pageSets[app] ?? null : null);
   let ioPoints = $state([]);
   let ioOthers = $state([]);
+  let ioBranchList = $state([]);
   let ioOpen = $state(false);
   let ioVisible = $derived(ioOpen && app === "hydronic");
   let wiringListVisible = $derived(ioOpen && app === "electrical");
+  let listVisible = $derived(ioVisible || wiringListVisible);
   let powerList = $state(emptyPower());
   let controlList = $state(emptyControl());
-  let ioBranches = $derived(ioVisible ? pageShapes("hydronic").filter(isBranch).map((shape, index) => ({ id: shape.id, label: shape.name?.trim() || `Branch ${index + 1}`, type: branchParams(shape).branch_type })) : []);
+  let ioBranches = $derived.by(() => {
+    const drawn = app === "hydronic" ? drawnBranchIds() : new Set();
+    return ioBranchList.map((branch) => ({ ...branch, label: branch.name, drawn: drawn.has(branch.id) }));
+  });
+  $effect(() => {
+    if (app !== "hydronic") return;
+    for (const shape of shapes) if (isBranch(shape)) shape.ioBranch;
+    untrack(syncIoBranches);
+  });
   let documentName = $state(null);
   let saveDialog = $state(null);
 
@@ -904,6 +995,24 @@
   let connectOpen = $state(false);
   let variablesOpen = $state(false);
   let linksOpen = $state(false);
+  let flowOpen = $state(false);
+  let flowAuto = $derived(flowColours && app === "hydronic" ? autoLinks(shapes, pipeRoutes) : new Map());
+  let flowPipe = $derived(flowColours && app === "hydronic" && selectedShapes.length === 1 && selectedShapes[0]?.kind === "pipe" && !fittingGroup.length ? selectedShapes[0] : null);
+  let flowFitting = $derived(!flowColours || app !== "hydronic" ? null
+    : !selectedShapes.length && fittingGroup.length === 1 && flowKind(fittingGroup[0].fitting) ? fittingGroup[0].fitting
+    : selectedShapes.length === 1 && !fittingGroup.length && selectedShapes[0]?.kind === "equipment" && flowKind(selectedShapes[0]) ? selectedShapes[0]
+    : null);
+  let flowLit = $derived(flowFitting ? shapes.filter((shape) => shape.kind === "pipe" && pipeLinks(shape, flowAuto).some((link) => link.fittingId === flowFitting.id)).map((shape) => shape.id) : []);
+
+  function setFlowValue(key, value){
+    if (!flowFitting) return;
+    if (key === "open") {
+      if (value) flowFitting.openValue = value;
+      else delete flowFitting.openValue;
+      return;
+    }
+    flowFitting.positions = { ...(flowFitting.positions ?? {}), [key]: value };
+  }
   let showVariablePanel = $derived(variablePanel && app === "hydronic");
   let draggingVariable = $state(null);
   let variableFocus = $state({ query: "", hover: null });
@@ -940,6 +1049,7 @@
       if (shape?.kind !== "equipment") continue;
       add(shape.variable);
       Object.values(shape.probeVariables ?? {}).forEach(add);
+      Object.values(shape.addressVariables ?? {}).forEach(add);
     }
     for (const { fitting } of fittingGroup) {
       add(fitting.variable);
@@ -958,7 +1068,7 @@
     if (elements.length !== 1 || fittingGroup.length) return null;
     const element = elements[0];
     const spec = HYDRONIC_ELEMENTS[element.type];
-    if (!spec || spec.device || spec.electric) return null;
+    if (!spec || spec.device || spec.electric || spec.panel) return null;
     return { target: element, title: element.name || spec.label, slots: elementSlots(element) };
   });
 
@@ -992,6 +1102,8 @@
     app !== "electrical" ? { label: app === "floorplan" ? "Copy SVG" : "Copy SVG…", hint: "atvise SVG of this page, to the clipboard", disabled: shapes.length === 0, onclick: startExport } : null,
     currentApp.exports.includes("pgd") ? { label: "Copy pGD page", hint: "pGD page code (wgtPage), to the clipboard", disabled: shapes.length === 0, onclick: copyPgd } : null,
     currentApp.exports.includes("pgd") ? { label: "Download pGD images", hint: "Images this page uses, for the project's images folder", disabled: shapes.length === 0, onclick: downloadPgdImages } : null,
+    app === "hydronic" ? { label: "pGD1 masks into a worksheet…", hint: "Pick your 02_Main.otws; ONOFF, SET and INFO masks from all pages replace the earlier Pathfinder ones", disabled: pageShapes("hydronic").length === 0, onclick: exportMasksInto } : null,
+    app === "hydronic" ? { label: "pGD1 masks, new 02_Main.otws", hint: "The T3 terminal template with ONOFF, SET and INFO masks from all pages", disabled: pageShapes("hydronic").length === 0, onclick: exportMasksNew } : null,
     app === "network" ? { label: "atvise connect configuration…", hint: "Modbus connections for all topology pages", disabled: pageShapes("network").length === 0, onclick: () => connectOpen = true } : null,
     app === "electrical" ? { label: "Print / Save as PDF", hint: "Choose Save as PDF in the print dialog", disabled: !shapes.some((shape) => shape.kind === "equipment"), onclick: printWiring } : null,
     app === "electrical" ? { label: "Download DXF", hint: "All pages in one drawing, in millimetres, for AutoCAD and other CAD tools", disabled: !shapes.some((shape) => shape.kind === "equipment"), onclick: exportDxf } : null
@@ -1066,7 +1178,7 @@
   }
 
   .logo{
-    height: 26px;
+    height: 30px;
   }
 
   .header-divider {
@@ -1261,7 +1373,7 @@
 
   .color-input input[type="text"] {
     width: 92px;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 12px;
     text-transform: uppercase;
   }
@@ -1293,7 +1405,7 @@
 
   input.text-input {
     width: 300px;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 12px;
   }
 
@@ -1334,8 +1446,32 @@
     cursor: pointer;
   }
 
-  .settings-button:hover {
+  .settings-button:hover:not(:disabled) {
     background: #f1f5f9;
+  }
+
+  .settings-button:disabled {
+    color: #94a3b8;
+    cursor: default;
+  }
+
+  .branch-banner.calibration-banner {
+    border-color: #fca5a5;
+    background: #fef2f2;
+    color: #7f1d1d;
+  }
+
+  .branch-banner.calibration-banner span:not(.branch-dot) {
+    color: #b91c1c;
+  }
+
+  .branch-banner.calibration-banner .branch-dot {
+    background: #dc2626;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2);
+  }
+
+  .branch-banner.calibration-banner button {
+    background: #dc2626;
   }
 
   .switch {
@@ -1464,8 +1600,8 @@
 
   .app-layout {
     display: grid;
-    grid-template-columns: var(--activity-width, 48px) 52px auto minmax(0, 1fr) auto;
-    grid-template-areas: "activity tools vars stage panel";
+    grid-template-columns: 52px auto minmax(0, 1fr) auto;
+    grid-template-areas: "tools vars stage panel";
     gap: 0;
     align-items: stretch;
     height: calc(100dvh - 44px);
@@ -1527,7 +1663,7 @@
   }
 
   .app-layout.no-tools {
-    grid-template-columns: var(--activity-width, 48px) 0 auto minmax(0, 1fr) auto;
+    grid-template-columns: 0 auto minmax(0, 1fr) auto;
   }
 
   .app-layout > :global(.toolbar) {
@@ -2146,6 +2282,10 @@
   </div>
 
   <div class="header-right">
+    {#if app === "hydronic"}
+      <button class="header-action" type="button" onclick={() => ioOpen = !ioOpen} aria-pressed={ioOpen}
+              title={ioOpen ? "Back to the drawing" : "The IO list of the controller points used in the station"}>{ioOpen ? "Drawing" : "IO list"}</button>
+    {/if}
     {#if app === "electrical"}
       <button class="header-action" type="button" onclick={() => ioOpen = !ioOpen} aria-pressed={ioOpen}
               title={ioOpen ? "Back to the drawing" : "The list of power devices and loads the diagram is drawn from"}>{ioOpen ? "Drawing" : "Wiring list"}</button>
@@ -2164,9 +2304,8 @@
   </div>
 </div>
 
-<div class="app-layout" class:no-tools={wiringListVisible} style:--activity-width={viewsOnHover ? "6px" : "40px"}>
-  <ActivityBar apps={APPS} current={app} onswitch={switchApp} view={ioOpen ? "io" : "drawing"} onview={(id) => ioOpen = id === "io"} autohide={viewsOnHover}/>
-  {#if !wiringListVisible}
+<div class="app-layout" class:no-tools={listVisible}>
+  {#if !listVisible}
   <Toolbar {tool} onpick={pickTool} onimage={openImagePicker} showHints={showToolHints}
            {elementsOpen} ontoggleelements={() => elementsOpen = !elementsOpen}
            tools={currentApp.tools} general={GENERAL_TOOLS} special={currentApp.special} pipeLabel={currentApp.pipeLabel ?? null} automations={currentApp.automations}
@@ -2290,19 +2429,19 @@
                    onsnap={(value) => snapToGrid = value} ontarget={(value) => targetChoice = value}
                   
                    door={doorOptions} oncategory={setCategory} ondoor={updateDoor} ondoorremove={removeDoor}
-                   onthermostat={setThermostat}
-                   onopacity={setImageOpacity} onfitimage={fitImage}
+                   onthermostat={setThermostat} onleader={setThermostatLeader} roomlabels={roomLabelOptions} thermostats={thermostatOptions} onthermostatsize={setThermostatSize}
+                   onopacity={setImageOpacity} onfitimage={fitImage} onsetscale={app === "floorplan" ? startCalibration : null}
                    furniture={furnitureOptions} onfurnish={furnishSelected} onclearfurniture={clearFurniture}
                    onfurniturerotate={rotateFurniture} onfurnitureremove={removeFurniture}
                    placing={placingOptions} onrotateplacing={rotatePlacing}
                    fitting={fittingOptions} medium={pipeMedium} onmedium={setMedium}
                    pipewidth={pipeThickness} onpipewidth={setPipeWidth} onedittext={editSelectedText} ontextstyle={setTextStyle}
-                   onfittingflip={flipFitting} onfittingturn={turnFitting} onvariables={linkTarget ? () => linksOpen = true : null} ondelete={deleteSelected} registers={registerInfo} onregisters={() => registersOpen = true}
+                   onfittingflip={flipFitting} onfittingturn={turnFitting} onvariables={linkTarget ? () => linksOpen = true : null} onflow={flowPipe || flowFitting ? () => flowOpen = true : null} ondelete={deleteSelected} registers={registerInfo} onregisters={() => registersOpen = true}
                    onfittingscale={setFittingScale} onreverse={reversePipes} ontidy={tidyPipes} onpipelayer={pipeLayer}
                    onresetsize={resetElementSize}
-                   onfittingreadout={setFittingReadout} onmeterreadout={setMeterReadout} onreadoutreset={resetReadoutPosition} onbranchparam={setBranchParam} onbranchname={setBranchName} ondeviceparam={setDeviceParam} listedit={listEdit ? { ...listEdit, onchange: editFromDrawing, onreset: resetFromDrawing } : null}
+                   onfittingreadout={setFittingReadout} onmeterreadout={setMeterReadout} onreadoutreset={resetReadoutPosition} onbranchparam={setBranchParam} onbranchname={setBranchName} iobranches={ioBranches} onbranchlink={linkBranch} ondeviceparam={setDeviceParam} listedit={listEdit ? { ...listEdit, onchange: editFromDrawing, onreset: resetFromDrawing } : null}
                    network={networkSelection} onconnect={connectSelected} onadddevices={addDevices}
-                   onelementrotate={rotateElements} onelementsize={setElementSize} ontankprobe={toggleTankProbe}
+                   onelementrotate={rotateElements} onelementsize={setElementSize} ontankprobe={toggleTankProbe} ongenericexport={setGenericExport} onpanelstyle={setPanelStyle}
                    groups={selectionGroups} onnamesize={setNameSize} onfittingnamesize={setFittingNameSize} onreadoutscale={setReadoutScale} onfittingname={setFittingName}
                    onradius={setCornerRadius}
                    parts={partOptions} onpartsremove={removeParts} onkind={setShapeKind} onlabelsize={setLabelSize} onhideedges={hideEdges} onshowname={showRoomNames}
@@ -2350,7 +2489,7 @@
           <g pointer-events="none">{@html sheetsSvg(electricBoard.pages, electricBoard.used, sheetMeta, paper)}</g>
         {/if}
 
-        <RoomLayer {shapes} {draft} {cursor} selectedIds={selectionIds} zoom={viewport.zoom} style={roomStyle} labelsMovable={tool === "select"}
+        <RoomLayer {shapes} {draft} {cursor} selectedIds={selectionIds} zoom={viewport.zoom} style={roomStyle}
                    selectedFurniture={furnitureGroup.map((part) => ({ roomId: part.roomId, itemId: part.id }))}
                    interactive={tool === "select"}/>
 
@@ -2359,14 +2498,14 @@
         <DoorLayer {shapes} style={roomStyle} background={roomStyle.floorFill} interactive={tool === "select"}
                    selectedDoors={doorGroup.map((part) => ({ roomId: part.roomId, id: part.id }))}/>
 
-        <ThermostatLayer {shapes} style={roomStyle} interactive={tool === "select"}/>
+        <ThermostatLayer {shapes} style={roomStyle} interactive={tool === "select"} zoom={viewport.zoom} {selectedLabels}/>
 
         <HydronicLayer {shapes} routes={pipeRoutes} zoom={viewport.zoom} {tool} interactive={tool === "select"}
                        selectedIds={selectionIds} fresh={freshPipes} preview={pipePreview} target={portTarget}
                        selectedFitting={activeFitting ? { pipeId: activeFitting.pipe.id, fittingId: activeFitting.fitting.id } : null}
                        selectedFittings={fittingGroup.map((entry) => ({ pipeId: entry.pipe.id, fittingId: entry.fitting.id }))}
                        {placement} style={hydronicStyle} hidden={pipeDraft?.rewire?.pipeId ?? null}
-                       showPorts={!!pipeDraft?.rewire} readouts={readoutBoxes} names={fittingNames} renaming={renamingElementId} renamingFitting={renamingFitting} guide={pipeAim.guide} {branchEditing}
+                       showPorts={!!pipeDraft?.rewire} readouts={readoutBoxes} names={fittingNames} renaming={renamingElementId} renamingFitting={renamingFitting} guide={pipeAim.guide} {branchEditing} {selectedLabels} {flowLit}
                        linking={draggingVariable ? { hover: linkHover } : null} focus={canvasFocus}/>
 
         <TextLayer {shapes} selectedIds={selectionIds} interactive={tool === "select"} zoom={viewport.zoom} hidden={editingTextId}/>
@@ -2428,6 +2567,9 @@
         <CurveLayer {shapes} {draft} {cursor} {selectedId} zoom={viewport.zoom} color={lineColor}
                     width={2} interactive={tool === "select"}/>
 
+        <RoomLabelLayer {shapes} zoom={viewport.zoom} style={roomStyle} labelsMovable={tool === "select"} {selectedLabels}
+                        interactive={tool === "select"}/>
+
         {#if draft?.kind === "pen"}
           <PenPreview {draft} {cursor} zoom={viewport.zoom} color={draft.target === "wall" ? wallStroke : draft.target === "floor" ? floorStroke : roomStroke}/>
         {/if}
@@ -2461,8 +2603,32 @@
                 fill="#2563EB" fill-opacity="0.08" stroke="#2563EB" stroke-width="1"
                 vector-effect="non-scaling-stroke" pointer-events="none"/>
         {/if}
+        {#if calibration?.from}
+          <g class="calibration" pointer-events="none">
+            {#if calibrationEnd}
+              <line x1={calibration.from.x} y1={calibration.from.y} x2={calibrationEnd.x} y2={calibrationEnd.y}
+                    stroke="#DC2626" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>
+              <circle cx={calibrationEnd.x} cy={calibrationEnd.y} r={4 / viewport.zoom} fill="#DC2626"/>
+            {/if}
+            <circle cx={calibration.from.x} cy={calibration.from.y} r={4 / viewport.zoom} fill="#DC2626"/>
+          </g>
+        {/if}
         </g>
       </svg>
+
+      {#if calibration}
+        <div class="branch-banner calibration-banner" role="status">
+          <span class="branch-dot" aria-hidden="true"></span>
+          <strong>Set scale</strong>
+          <span>{calibration.to ? "Type the real length in metres · Enter applies" : calibration.from ? "Click the other end" : "Click one end of a length you know, such as a dimensioned wall"}</span>
+          <button type="button" onclick={cancelCalibration}>Cancel <kbd>Esc</kbd></button>
+        </div>
+      {/if}
+
+      {#if calibration?.to && calibrationPosition}
+        <RoomNameEditor x={calibrationPosition.x} y={calibrationPosition.y} value="" label="Length in metres"
+                        oncommit={commitCalibration} oncancel={cancelCalibration}/>
+      {/if}
 
       {#if branchEditing}
         <div class="branch-banner" role="status">
@@ -2509,9 +2675,8 @@
         {/key}
       {/if}
 
-      <CanvasNotice message={notice}/>
-
-      {#if !wiringListVisible}
+      {#if !listVisible}
+        <CanvasNotice message={notice}/>
         <ZoomControls {viewport} onfit={fitContent} onselection={transformBox ? zoomToSelection : null}/>
       {/if}
       {#if electricBoard && !wiringListVisible}
@@ -2528,7 +2693,9 @@
     </div>
 
     {#if ioVisible}
-      <IoView bind:points={ioPoints} bind:others={ioOthers} branches={ioBranches} onnotice={showFileNotice}/>
+      <IoView bind:points={ioPoints} bind:others={ioOthers} branches={ioBranches} onnotice={showFileNotice}
+              onaddbranch={addIoBranch} onupdatebranch={updateIoBranch}
+              onremovebranch={(id) => removeIoBranch(id) || showFileNotice("This branch is drawn on a page · delete the drawn branch or link it to another IO branch first")}/>
       <CanvasNotice message={notice}/>
     {/if}
 
@@ -2667,6 +2834,18 @@
             {@render numberRow("Wall", "Thickness of walls drawn on their own.", wallWidth, (value) => wallWidth = value, 1, 60, 1, "cm")}
             {@render colorRow("Wall colour", "Colour of walls drawn on their own.", wallStroke, (value) => wallStroke = value)}
           </div>
+          <h4>Scale</h4>
+          <div class="settings-card">
+            {@render numberRow("Drawing units per metre", "Door and furniture sizes and auto furnish follow this. At 100, one unit is one centimetre.", unitsPerMetre, (value) => { if (value > 0) unitsPerMetre = value; }, 1, 2000, 1, "/ m")}
+            {#snippet calibrateControl()}
+              <button type="button" class="settings-button" onclick={startCalibration}>Measure</button>
+            {/snippet}
+            {@render settingRow("Set from the drawing", "Click both ends of a length you know on the plan and type it in metres.", calibrateControl)}
+            {#snippet resizeControl()}
+              <button type="button" class="settings-button" disabled={!staleScale} onclick={resizeDoorsAndFurniture}>Resize{staleScale ? ` ${staleScale}` : ""}</button>
+            {/snippet}
+            {@render settingRow("Resize doors and furniture", staleScale ? `${staleScale} on this page were placed at a different scale.` : "Everything on this page matches the scale.", resizeControl)}
+          </div>
           <h4>Furniture</h4>
           <div class="settings-card">
             {#snippet opacityControl()}
@@ -2707,6 +2886,7 @@
             {@render numberRow("pGD screen width", "The drawing is scaled to fit this screen in the pGD export, e.g. 800 × 480 for the pGDx or 272 × 480.", exportTargets.pgd.width, (value) => exportTargets.pgd.width = value, 100, 1920, 1, "px")}
             {@render numberRow("pGD screen height", "", exportTargets.pgd.height, (value) => exportTargets.pgd.height = value, 100, 1920, 1, "px")}
             {@render numberRow("pGD smallest text", "Text is never exported smaller than this, so names stay readable on the small screen.", exportTargets.pgd.minFont, (value) => exportTargets.pgd.minFont = value, 0, 24, 1, "px")}
+            {@render toggleRow("Pipe flow colours", "In the atvise export, pipes show their colour while their pumps and valves let water through and turn grey otherwise. Pipes with a pump or valve on them are connected automatically; select a pipe and use Flow… to connect the rest.", flowColours, (value) => flowColours = value)}
             {@render textRow("pGD tag prefix", "Written in front of each variable name in the pGD export, as the tags are named in the c.pGD tag manager.", pgdPrefix, (value) => pgdPrefix = value.trim(), PGD_TAGS.prefix)}
             {@render textRow("pGD analog tag type", "Data type of the value fields in the pGD export, with the word order of the controller.", pgdFloat, (value) => pgdFloat = value.trim() || PGD_TAGS.float, PGD_TAGS.float)}
           </div>
@@ -2790,18 +2970,24 @@
 {#if arrangeContext}
   <ArrangeMenu x={arrangeMenu.x} y={arrangeMenu.y} context={arrangeContext} onclose={() => arrangeMenu = null}
                onorder={reorderSelection} onalign={alignSelection} ondistribute={distributeSelection} onrotate={rotateSelection}
-               onflip={flipSelection} ongroup={groupSelection} onungroup={ungroupSelection} onlock={lockSelection}/>
+               onflip={flipSelection} ongroup={groupSelection} onungroup={ungroupSelection} onlock={lockSelection} onsplit={() => splitAt(arrangeMenu?.split)}/>
 {/if}
 
 {#if variablesOpen}
   <VariableList names={variableNames} usage={variableUse} onadd={addVariables} prefix={nodePrefix} onprefix={(value) => nodePrefix = value.trim()}
                 onremove={(name) => variableNames = variableNames.filter((entry) => entry !== name)}
-                onclear={() => variableNames = []} onclose={() => variablesOpen = false}/>
+                onclear={() => { variableNames = []; variableSources = {}; }} onclose={() => variablesOpen = false}/>
+{/if}
+
+{#if flowOpen && (flowPipe || flowFitting)}
+  <FlowLinks title="Flow · {flowPipe ? "Pipe" : flowFitting.name || HYDRONIC_ELEMENTS[flowFitting.type]?.label}" pipe={flowPipe} fitting={flowFitting}
+             sources={flowSources(shapes)} links={flowPipe ? pipeLinks(flowPipe, flowAuto) : []} automatic={!!flowPipe && !Array.isArray(flowPipe.flow)}
+             onlinks={(links) => flowPipe.flow = links} onauto={() => delete flowPipe.flow} onvalue={setFlowValue} onclose={() => flowOpen = false}/>
 {/if}
 
 {#if linksOpen && linkTarget}
   <VariableLinks title="Variables · {linkTarget.title}" slots={linkTarget.slots} names={variableNames} usage={variableUse}
-                 onchange={linkVariable} onmanage={() => { linksOpen = false; variablesOpen = true; }} onclose={() => linksOpen = false}/>
+                 onchange={linkVariable} onchoice={(mode) => linkTarget && setSwitchMode(linkTarget.target, mode)} onmanage={() => { linksOpen = false; variablesOpen = true; }} onclose={() => linksOpen = false}/>
 {/if}
 
 {#if connectOpen}

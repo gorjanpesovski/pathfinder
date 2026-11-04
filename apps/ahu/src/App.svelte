@@ -24,7 +24,8 @@
   let displayTitle = $state("Klimatska Naprava");
   let nodePathPrefix = $state(loadText("autoAhu.nodePrefix", DEFAULT_NODE_PREFIX));
   let iconLibrary = $state(loadText("autoAhu.iconLibrary", DEFAULT_ICON_LIBRARY));
-  let iconNames = $state(loadJson("autoAhu.iconNames", { ...DEFAULT_ICON_NAMES }));
+  const RENAMED_ICONS = { Temperaturni_Sezor: "Temperaturni_Senzor" };
+  let iconNames = $state(Object.fromEntries(Object.entries(loadJson("autoAhu.iconNames", { ...DEFAULT_ICON_NAMES })).map(([slot, name]) => [slot, RENAMED_ICONS[name] ?? name])));
   let selectModbusTable = $state(loadText("autoAhu.controller", "carel"));
   let editingTitle = $state(false);
   let settingsOpen = $state(false);
@@ -118,6 +119,11 @@
           key: "sup-cold-water-coils",
           label: "Cold water coil",
           type: "coldWaterCoils"
+      },
+      {
+          key: "sup-heat-cool-coils",
+          label: "Heating/cooling coil",
+          type: "heatCoolCoils"
       },
       {
           key: "sup-reheat-hot-water-coils",
@@ -368,7 +374,23 @@
   let settling = $state(null);
   let instant = $state(false);
 
-  const CATALOG = { sup: SUPPLY_CATALOG, int: INTAKE_CATALOG, exh: EXHAUST_CATALOG, ret: RETURN_CATALOG };
+  function fullCatalog(line, own) {
+      const types = new Set(own.map((entry) => entry.type));
+      const extras = Object.entries(ELEMENT_TYPES).filter(([type]) => !types.has(type)).map(([type, spec]) => ({
+          key: `${line}-${type}`,
+          label: spec.name,
+          type,
+          ...(ELEMENT_OPTIONS[type] && { signalType: "continious" })
+      }));
+      return [...own, ...extras];
+  }
+
+  const CATALOG = {
+      sup: fullCatalog("sup", SUPPLY_CATALOG),
+      int: fullCatalog("int", INTAKE_CATALOG),
+      exh: fullCatalog("exh", EXHAUST_CATALOG),
+      ret: fullCatalog("ret", RETURN_CATALOG)
+  };
 
   let placements = $state({ exh: [], int: [], ret: [], sup: [] });
   let nextInstance = 1;
@@ -441,7 +463,7 @@
           ...frameBase.over.filter((item) => item.owner === RECUPERATION),
           ...recuperationExtras.over.map((item) => ({ ...item, owner: RECUPERATION })),
           ...frameBase.over.filter((item) => item.owner !== RECUPERATION),
-          ...unitItems({ displayWidth, options: unitOptions, controller: selectModbusTable, prefix: nodePathPrefix })
+          ...unitItems({ displayWidth, displayHeight, options: unitOptions, controller: selectModbusTable, prefix: nodePathPrefix })
       ]
   });
 
@@ -1383,7 +1405,7 @@
     margin-top: 2px;
     font-size: 11px;
     color: #94a3b8;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
   }
 
   .resource-description {
@@ -1441,7 +1463,7 @@
     border-radius: 6px;
     background: #ffffff;
     color: #475569;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11px;
     line-height: 1.5;
     overflow: auto;

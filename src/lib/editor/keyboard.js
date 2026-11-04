@@ -98,6 +98,7 @@ export function createKeyboard(ctx){
     if (event.key === "Escape") {
       if (ctx.tool !== "select") ctx.pickTool("select");
       ctx.branchEditing = false;
+      ctx.calibration = null;
       ctx.clearSubSelection();
       ctx.renamingId = null;
       return false;

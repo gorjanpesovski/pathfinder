@@ -1,13 +1,14 @@
 import { segmentCurved, outlinePoints, hasCurves } from "@pathfinder/core/tools/path.js";
 import { samePoint, maxCornerRadius, polygonBounds, polygonSelfIntersects, nearestVertex, distance, pointInPolygon, constrainOrtho, rectPoints, wouldCross, closingCrosses, removeCollinear } from "@pathfinder/core/tools/polygon.js";
-import { nextRoomName, isRoomShape, VERTEX_SNAP_PX, snapToEdges, labelPoint, roomLabelPoint, thermostatGlobalScale, thermostatFit, isPolygonTool, snapVertices } from "./rooms.js";
+import { nextRoomName, isRoomShape, VERTEX_SNAP_PX, snapToEdges, isPolygonTool, snapVertices, labelPoint, THERMOSTAT } from "./rooms.js";
 import { clampDelta, dragPointer, unionBox } from "@pathfinder/core/tools/move.js";
-import { projectDoor, doorGeometry, MIN_DOOR_WIDTH, maxDoorWidth, suggestDoor, DOOR_ELEMENTS } from "./doors.js";
-import { furnitureFits, furnitureCorners, FURNITURE } from "./furniture.js";
+import { projectDoor, doorGeometry, minDoorWidth, maxDoorWidth, suggestDoor, doorWidth } from "./doors.js";
+import { furnitureFits, furnitureCorners } from "./furniture.js";
 import { alignOffsets, distributeOffsets } from "@pathfinder/core/tools/align.js";
 import { furnitureItem } from "@pathfinder/diagram/transform.js";
 import { furnishForCategory, FURNISHABLE, usableRect, wallSides } from "./populate.js";
 import { openEnds } from "./walls.js";
+import { offScale, resizeToScale, calibratedUnits } from "./scale.js";
 
 export function createFloorplan(ctx){
   function cornerCurved(shape, index){
@@ -63,9 +64,17 @@ export function createFloorplan(ctx){
     }
   }
 
+  function targetRooms(){
+    const rooms = ctx.selectedShapes.filter((shape) => shape.kind === "room");
+    for (const key of ctx.selectedLabels) {
+      const room = key.kind === "thermostat" ? ctx.shapeById(key.shapeId) : null;
+      if (room && !rooms.includes(room)) rooms.push(room);
+    }
+    return rooms;
+  }
+
   function showRoomNames(show){
-    for (const shape of ctx.selectedShapes) {
-      if (shape.kind !== "room") continue;
+    for (const shape of targetRooms()) {
       if (show) delete shape.hideName;
       else shape.hideName = true;
     }
@@ -73,7 +82,8 @@ export function createFloorplan(ctx){
 
   function setLabelSize(value){
     ctx.editKey = "label-size";
-    for (const shape of ctx.selectedShapes) if (shape.kind === "room") shape.labelSize = value;
+    const labelled = ctx.selectedLabels.filter((key) => key.kind === "room").map((key) => ctx.shapeById(key.shapeId));
+    for (const shape of [...ctx.selectedShapes, ...labelled]) if (shape?.kind === "room") shape.labelSize = value;
   }
 
   function setCornerRadius(value){
@@ -310,55 +320,36 @@ export function createFloorplan(ctx){
     return on === 0 ? "none" : on === rooms.length ? "all" : "mixed";
   }
 
-  function setThermostat(on){
-    for (const shape of ctx.selectedShapes) {
-      if (shape.kind !== "room") continue;
-      if (on) shape.regulated = true;
-      else delete shape.regulated;
+  function leaderState(list){
+    const rooms = list.filter((entry) => entry.kind === "room" && entry.regulated);
+    const on = rooms.filter((entry) => entry.thermostatLeader).length;
+    return on === 0 ? "none" : on === rooms.length ? "all" : "mixed";
+  }
+
+  function setThermostatLeader(on){
+    for (const room of targetRooms()) {
+      if (!room.regulated || !!room.thermostatLeader === on) continue;
+      const offset = room.thermostat ?? { dx: 0, dy: 0 };
+      if (!on) {
+        room.thermostat = { ...room.thermostatLeader };
+        delete room.thermostatLeader;
+        continue;
+      }
+      const base = labelPoint(room);
+      const box = polygonBounds(outlinePoints(room));
+      room.thermostatLeader = { ...offset };
+      room.thermostat = { dx: ctx.round2(box.x + box.width + THERMOSTAT.width / 2 + 60 - base.x), dy: offset.dy };
     }
   }
 
-  let lastLabelPress = 0;
-
-  function beginRoomLabelDrag(event, room){
-    const now = performance.now();
-    if (now - lastLabelPress < 400) {
-      lastLabelPress = 0;
-      ctx.selectShape(room.id);
-      renameRoom();
-      return;
-    }
-    lastLabelPress = now;
-    const start = ctx.toCanvas(event);
-    if (!start) return;
-    const base = labelPoint(room);
-    const current = roomLabelPoint(room, ctx.roomStyle);
-    const original = { dx: current.x - base.x, dy: current.y - base.y };
-    const outline = outlinePoints(room);
-    const step = ctx.snapToGrid ? ctx.gridSize / 2 : 1;
-
-    ctx.history.beginGesture();
-    dragPointer(ctx.svgEl, event, {
-      onmove: (next) => {
-        const point = ctx.toCanvas(next);
-        if (!point) return;
-        const candidate = {
-          dx: ctx.round2(original.dx + Math.round((point.x - start.x) / step) * step),
-          dy: ctx.round2(original.dy + Math.round((point.y - start.y) / step) * step)
-        };
-        if (pointInPolygon({ x: base.x + candidate.dx, y: base.y + candidate.dy }, outline)) room.labelOffset = candidate;
-      },
-      onend: () => ctx.history.endGesture()
-    });
-  }
-
-  function beginThermostatDrag(event, room){
+  function beginThermostatDotDrag(event, room){
     if (!ctx.selectionIds.includes(room.id)) ctx.selectShape(room.id, false, true);
     const start = ctx.toCanvas(event);
-    if (!start) return;
-    const original = { ...(room.thermostat ?? { dx: 0, dy: 0 }) };
+    if (!start || !room.thermostatLeader) return;
+    const original = { ...room.thermostatLeader };
+    const base = labelPoint(room);
+    const outline = outlinePoints(room);
     const step = ctx.snapToGrid ? ctx.gridSize / 2 : 1;
-    const globalScale = thermostatGlobalScale(ctx.shapes, ctx.roomStyle);
 
     ctx.history.beginGesture();
     dragPointer(ctx.svgEl, event, {
@@ -369,10 +360,27 @@ export function createFloorplan(ctx){
           dx: original.dx + Math.round((point.x - start.x) / step) * step,
           dy: original.dy + Math.round((point.y - start.y) / step) * step
         };
-        if (thermostatFit({ ...room, thermostat: candidate }, ctx.roomStyle) >= globalScale - 0.001) room.thermostat = candidate;
+        if (pointInPolygon({ x: base.x + candidate.dx, y: base.y + candidate.dy }, outline)) room.thermostatLeader = candidate;
       },
       onend: () => ctx.history.endGesture()
     });
+  }
+
+  function setThermostat(on){
+    for (const shape of targetRooms()) {
+      if (on) shape.regulated = true;
+      else delete shape.regulated;
+    }
+    ctx.selectedLabels = ctx.selectedLabels.filter((key) => key.kind !== "thermostat" || ctx.shapeById(key.shapeId)?.regulated);
+  }
+
+  function setThermostatSize(percent){
+    ctx.editKey = "thermostat-size";
+    for (const room of targetRooms()) {
+      if (!room.regulated) continue;
+      if (percent === null) delete room.thermostatScale;
+      else room.thermostatScale = Math.min(4, Math.max(0.1, percent / 100));
+    }
   }
 
   function copyFurniture(event){
@@ -396,12 +404,12 @@ export function createFloorplan(ctx){
     const [a, b] = edgeEnds(room, door.edge);
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     return [...(room.doors ?? []), ...extra].some((other) => other.edge === door.edge
-      && Math.abs(other.t - door.t) * length < (other.width + door.width) / 2 + 10);
+      && Math.abs(other.t - door.t) * length < (other.width + door.width) / 2 + 10 * ctx.planScale);
   }
 
   function pasteDoor(entry, room, target, taken){
-    const step = ctx.snapToGrid ? ctx.gridSize : 20;
-    const first = projectDoor(room, target, entry.item.width);
+    const step = ctx.snapToGrid ? ctx.gridSize : 20 * ctx.planScale;
+    const first = projectDoor(room, target, entry.item.width, ctx.planScale);
     if (!first) return null;
     const [a, b] = edgeEnds(room, first.edge);
     const u = { x: (b.x - a.x), y: (b.y - a.y) };
@@ -410,7 +418,7 @@ export function createFloorplan(ctx){
     for (let index = 0; index < 200; index += 1) {
       const shift = (index % 2 ? 1 : -1) * Math.ceil(index / 2) * step;
       const point = { x: base.x + u.x / length * shift, y: base.y + u.y / length * shift };
-      const placed = projectDoor(room, point, entry.item.width);
+      const placed = projectDoor(room, point, entry.item.width, ctx.planScale);
       if (!placed) continue;
       const door = { ...entry.item, ...placed };
       if (!doorClashes(room, door, taken)) return door;
@@ -517,6 +525,23 @@ export function createFloorplan(ctx){
     return true;
   }
 
+  function selectAlikeParts(key){
+    const part = resolvePart(key);
+    if (!part) return;
+    const kindOf = (item) => key.kind === "door" ? item.type ?? "single" : item.type;
+    const wanted = kindOf(part.item);
+    const keys = [];
+    for (const room of ctx.shapes) {
+      if (room.kind !== "room" || room.locked) continue;
+      for (const item of (key.kind === "door" ? room.doors : room.furniture) ?? []) {
+        if (kindOf(item) === wanted) keys.push({ kind: key.kind, roomId: room.id, id: item.id });
+      }
+    }
+    pickPart(key, false);
+    ctx.selectedParts = keys;
+    ctx.showFileNotice(`Selected ${keys.length} matching ${key.kind === "door" ? "door" : "furniture item"}${keys.length === 1 ? "" : "s"}`);
+  }
+
   function partBox(part){
     if (part.kind === "furniture") return polygonBounds(furnitureCorners(part.item));
     const geometry = doorGeometry(part.room, part.item);
@@ -534,7 +559,7 @@ export function createFloorplan(ctx){
       }
       const center = doorCenter(part.room, part.item);
       if (!center) return;
-      const placed = projectDoor(part.room, { x: center.x + dx, y: center.y + dy }, part.item.width);
+      const placed = projectDoor(part.room, { x: center.x + dx, y: center.y + dy }, part.item.width, ctx.planScale);
       if (placed) Object.assign(part.item, placed);
     });
   }
@@ -582,8 +607,9 @@ export function createFloorplan(ctx){
       if (t.kind !== "scale" || !entry.center) continue;
       const room = entry.part.room;
       const factor = Math.sqrt(Math.abs(t.sx * t.sy));
-      const width = Math.round(Math.min(Math.max(MIN_DOOR_WIDTH, entry.original.width * factor), Math.max(MIN_DOOR_WIDTH, maxDoorWidth(room, entry.original.edge))));
-      const placed = projectDoor(room, t.point(entry.center), width);
+      const least = minDoorWidth(ctx.planScale);
+      const width = Math.round(Math.min(Math.max(least, entry.original.width * factor), Math.max(least, maxDoorWidth(room, entry.original.edge, ctx.planScale))));
+      const placed = projectDoor(room, t.point(entry.center), width, ctx.planScale);
       const flipped = t.sx * t.sy < 0;
       Object.assign(entry.part.item, {
         width,
@@ -613,7 +639,7 @@ export function createFloorplan(ctx){
     let count = 0;
     for (const room of ctx.shapes) {
       if (room.kind !== "room" || room.doors?.length) continue;
-      const door = suggestDoor(room, ctx.shapes);
+      const door = suggestDoor(room, ctx.shapes, ctx.planScale);
       if (!door) continue;
       room.doors = [{ id: ctx.nextId++, ...door }];
       count += 1;
@@ -641,7 +667,7 @@ export function createFloorplan(ctx){
       onmove: (next) => {
         const point = ctx.toCanvas(next);
         if (!point) return;
-        const placed = projectDoor(room, { x: center.x + point.x - start.x, y: center.y + point.y - start.y }, door.width);
+        const placed = projectDoor(room, { x: center.x + point.x - start.x, y: center.y + point.y - start.y }, door.width, ctx.planScale);
         if (!placed) return;
         door.edge = placed.edge;
         door.t = placed.t;
@@ -654,13 +680,14 @@ export function createFloorplan(ctx){
     for (const { room, item: door } of ctx.doorGroup) {
       let patch = changes;
       const center = doorCenter(room, door);
-      if (patch.type === "double" && door.width < DOOR_ELEMENTS.doubleDoor.width) {
-        patch = { ...patch, width: Math.min(DOOR_ELEMENTS.doubleDoor.width, maxDoorWidth(room, door.edge)) };
+      const double = doorWidth("doubleDoor", ctx.planScale);
+      if (patch.type === "double" && door.width < double) {
+        patch = { ...patch, width: Math.min(double, maxDoorWidth(room, door.edge, ctx.planScale)) };
       }
-      if (patch.width) patch = { ...patch, width: Math.min(patch.width, Math.max(MIN_DOOR_WIDTH, maxDoorWidth(room, door.edge))) };
+      if (patch.width) patch = { ...patch, width: Math.min(patch.width, Math.max(minDoorWidth(ctx.planScale), maxDoorWidth(room, door.edge, ctx.planScale))) };
       Object.assign(door, patch);
       if (patch.width && center) {
-        const placed = projectDoor(room, center, door.width);
+        const placed = projectDoor(room, center, door.width, ctx.planScale);
         if (placed) Object.assign(door, placed);
       }
     }
@@ -671,7 +698,7 @@ export function createFloorplan(ctx){
   }
 
   function furnishRoom(room){
-    room.furniture = furnishForCategory(room, ctx.roomStyle).map((item) => ({ ...item, id: ctx.nextId++ }));
+    room.furniture = furnishForCategory(room, ctx.roomStyle, Math.random, ctx.planScale).map((item) => ({ ...item, id: ctx.nextId++ }));
     return room.furniture.length;
   }
 
@@ -740,13 +767,14 @@ export function createFloorplan(ctx){
 
   function snapFurnitureToWall(room, item){
     const rect = usableRect(room, ctx.roomStyle.roomWidth / 2 + 2);
-    const spec = FURNITURE[item.type];
+    const spec = { width: item.width, depth: item.height };
+    const scale = ctx.planScale;
     if (!rect) return item;
     let best = null;
     for (const side of wallSides(rect)) {
       const depth = (item.cx - side.origin.x) * side.n.x + (item.cy - side.origin.y) * side.n.y;
       const along = (item.cx - side.origin.x) * side.t.x + (item.cy - side.origin.y) * side.t.y;
-      if (depth < -30 || depth > spec.depth / 2 + 40 || along < 0 || along > side.length) continue;
+      if (depth < -30 * scale || depth > spec.depth / 2 + 40 * scale || along < 0 || along > side.length) continue;
       if (!best || depth < best.depth) best = { side, depth, along };
     }
     if (!best) return item;
@@ -761,15 +789,17 @@ export function createFloorplan(ctx){
   }
 
   function doorPlacement(point, spec){
-    const radius = Math.max(60, 40 / ctx.viewport.zoom);
+    const scale = ctx.planScale;
+    const base = Math.max(1, Math.round(spec.width * scale));
+    const radius = Math.max(60 * scale, 40 / ctx.viewport.zoom);
     const inside = roomAt(point);
     const rooms = ctx.shapes.filter((shape) => shape.kind === "room");
     let best = null;
     for (const room of rooms) {
-      for (const width of [spec.width, Math.round(spec.width * 0.75), 70]) {
-        const placed = projectDoor(room, point, width);
+      for (const width of [base, Math.round(base * 0.75), Math.max(1, Math.round(70 * scale))]) {
+        const placed = projectDoor(room, point, width, scale);
         if (!placed) continue;
-        const door = { edge: placed.edge, t: placed.t, width, hinge: "left", swing: "in", type: spec.type };
+        const door = { edge: placed.edge, t: placed.t, width, hinge: "left", swing: "in", type: spec.type, ...(scale !== 1 ? { scale } : {}) };
         const geometry = doorGeometry(room, door);
         if (!geometry) break;
         const gap = Math.hypot((geometry.p0.x + geometry.p1.x) / 2 - point.x, (geometry.p0.y + geometry.p1.y) / 2 - point.y);
@@ -782,6 +812,41 @@ export function createFloorplan(ctx){
     return best
       ? { kind: "door", room: best.room, door: best.door, valid: true }
       : { kind: "door", room: null, door: null, valid: false };
+  }
+
+  function startCalibration(){
+    if (ctx.tool !== "select") ctx.pickTool("select");
+    ctx.showDisplaySettings = false;
+    ctx.calibration = { from: null, to: null };
+  }
+
+  function cancelCalibration(){
+    ctx.calibration = null;
+  }
+
+  function calibrationDown(event){
+    const point = ctx.toCanvas(event);
+    const calibration = ctx.calibration;
+    if (!point || !calibration || calibration.to) return;
+    if (!calibration.from) ctx.calibration = { from: point, to: null };
+    else if (Math.hypot(point.x - calibration.from.x, point.y - calibration.from.y) > 0) ctx.calibration = { ...calibration, to: point };
+  }
+
+  function commitCalibration(value){
+    const calibration = ctx.calibration;
+    ctx.calibration = null;
+    if (!calibration?.from || !calibration.to) return;
+    const units = calibratedUnits(calibration.from, calibration.to, Number(String(value).trim().replace(",", ".")));
+    if (!units) return;
+    ctx.unitsPerMetre = units;
+    const stale = offScale(ctx.shapes, ctx.planScale);
+    if (stale && window.confirm(`${stale} door and furniture item${stale === 1 ? " was" : "s were"} placed at a different scale. Resize ${stale === 1 ? "it" : "them"} to the new one?`)) resizeToScale(ctx.shapes, ctx.planScale);
+    ctx.showFileNotice(`Scale set · 1 m = ${units} units`);
+  }
+
+  function resizeDoorsAndFurniture(){
+    const count = resizeToScale(ctx.shapes, ctx.planScale);
+    ctx.showFileNotice(count ? `Resized ${count} door and furniture item${count === 1 ? "" : "s"}` : "Doors and furniture already match the scale");
   }
 
   function setRoomName(room, value){
@@ -944,5 +1009,5 @@ export function createFloorplan(ctx){
     return false;
   }
 
-  return { cornerCurved, edgeHiddenState, edgeEnds, twinEdges, setEdgeHidden, hideEdges, setShapeKind, showRoomNames, setLabelSize, setCornerRadius, ensureHandles, pointGroup, snapCandidates, applyPointDelta, beginPointDrag, beginEdgeDrag, beginHandleDrag, beginAnchorConvert, deletePoints, thermostatState, setThermostat, beginRoomLabelDrag, beginThermostatDrag, copyFurniture, partCenter, doorClashes, pasteDoor, pasteFurniture, resolvePart, samePart, pickPart, partBox, shiftParts, roomInterior, alignParts, distributeParts, removeParts, partEntries, transformParts, commonCategory, setCategory, placeDoors, doorCenter, beginDoorDrag, updateDoor, removeDoor, furnishRoom, furnishSelected, clearFurniture, furnishOffices, beginFurnitureDrag, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, setRoomName, commitRename, renameRoom, commitRoomName, roomPoint, roomClick, finishPolygon, penDown, pullPenHandle, finishPen, roomKeydown };
+  return { cornerCurved, edgeHiddenState, edgeEnds, twinEdges, setEdgeHidden, hideEdges, setShapeKind, showRoomNames, setLabelSize, setCornerRadius, ensureHandles, pointGroup, snapCandidates, applyPointDelta, beginPointDrag, beginEdgeDrag, beginHandleDrag, beginAnchorConvert, deletePoints, thermostatState, leaderState, setThermostatLeader, beginThermostatDotDrag, setThermostat, setThermostatSize, copyFurniture, partCenter, doorClashes, pasteDoor, pasteFurniture, resolvePart, samePart, pickPart, selectAlikeParts, partBox, shiftParts, roomInterior, alignParts, distributeParts, removeParts, partEntries, transformParts, commonCategory, setCategory, placeDoors, doorCenter, beginDoorDrag, updateDoor, removeDoor, furnishRoom, furnishSelected, clearFurniture, furnishOffices, beginFurnitureDrag, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, startCalibration, cancelCalibration, calibrationDown, commitCalibration, resizeDoorsAndFurniture, setRoomName, commitRename, renameRoom, commitRoomName, roomPoint, roomClick, finishPolygon, penDown, pullPenHandle, finishPen, roomKeydown };
 }

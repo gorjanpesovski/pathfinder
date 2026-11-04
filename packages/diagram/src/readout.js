@@ -99,7 +99,7 @@ export function readoutLayout(shapes, routes, bounds = null){
   const obstacles = [];
   const pipes = shapes.filter((shape) => shape.kind === "pipe" && routes.get(shape.id));
   for (const shape of shapes) {
-    if (shape.kind === "equipment" && HYDRONIC_ELEMENTS[shape.type]) obstacles.push({ x: shape.x, y: shape.y, width: shape.width, height: shape.height });
+    if (shape.kind === "equipment" && HYDRONIC_ELEMENTS[shape.type] && !HYDRONIC_ELEMENTS[shape.type].overlay) obstacles.push({ x: shape.x, y: shape.y, width: shape.width, height: shape.height });
   }
   for (const pipe of pipes) {
     const route = routes.get(pipe.id);

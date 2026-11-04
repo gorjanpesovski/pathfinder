@@ -1,6 +1,7 @@
 <script>
   import { TANK_PROBES } from "@pathfinder/diagram/tank.js";
-  import { HYDRONIC_ELEMENTS } from "@pathfinder/diagram/elements.js";
+  import { HYDRONIC_ELEMENTS, GENERIC_EXPORTS } from "@pathfinder/diagram/elements.js";
+  import { PANEL_SHAPES } from "@pathfinder/diagram/panel.js";
   import { formatSlots, parseSlots } from "@pathfinder/diagram/electric/symbols.js";
   import MediumPicker from "@pathfinder/diagram/components/MediumPicker.svelte";
   import NetworkActions from "@pathfinder/network/components/NetworkActions.svelte";
@@ -14,8 +15,12 @@
     onresetsize,
     onnamesize,
     ontankprobe,
+    ongenericexport,
+    onpanelstyle,
     onbranchparam,
     onbranchname,
+    iobranches = [],
+    onbranchlink,
     ondeviceparam,
     network = null,
     onconnect,
@@ -31,6 +36,7 @@
     onfittingflip,
     onfittingturn,
     onvariables = null,
+    onflow = null,
     onfittingscale,
     onfittingnamesize,
     onfittingname,
@@ -80,9 +86,9 @@
   let applies = $derived({
     identity: elementName !== null || elementNameSize !== undefined || !!fittings,
     geometry: !!plainElements || !!fittings || !!pipes || !!texts,
-    display: !!(plainElements?.tanks || (plainElements?.bars && !pipes) || pipes || fittings?.measured || fittings?.meters || fittings?.sized || texts || plainElements?.branch),
+    display: !!(plainElements?.panels || plainElements?.generics || plainElements?.tanks || (plainElements?.bars && !pipes) || pipes || fittings?.measured || fittings?.meters || fittings?.sized || texts || plainElements?.branch),
     list: !!(listedit && (listedit.fields.some((field) => !field.tag) || listedit.edited)),
-    data: !!(elements?.device || (elements?.wiring && !listedit?.fields?.length) || onvariables || registers),
+    data: !!(elements?.device || (elements?.wiring && !listedit?.fields?.length) || onvariables || onflow || registers),
     actions: !!(fittings?.flippable || fittings?.turnable || (fittings?.sized && fittings?.moved) || plainElements || pipes || texts?.alone || network)
   });
   let order = $derived(["identity", "list", "geometry", "display", "data", "actions"].filter((id) => applies[id]));
@@ -281,7 +287,7 @@
   }
 
   .percent input {
-    width: 56px;
+    width: 68px;
     padding-right: 18px;
     text-align: right;
   }
@@ -553,6 +559,28 @@
 {/snippet}
 
 {#snippet displayGroup()}
+  {#if plainElements?.panels}
+    {@const panel = plainElements.panels}
+    <div class="segmented" role="group" aria-label="Shape">
+      {#each PANEL_SHAPES as option (option.id)}
+        <button type="button" class:active={panel.shape === option.id} aria-pressed={panel.shape === option.id}
+                onclick={() => onpanelstyle("shape", option.id)}>{option.label}</button>
+      {/each}
+    </div>
+    <input type="color" aria-label="Fill colour" title="Fill colour" value={panel.fill ?? "#FFFFFF"} oninput={(e) => onpanelstyle("fill", e.currentTarget.value.toUpperCase())}>
+    <input type="color" aria-label="Outline colour" title="Outline colour" value={panel.stroke ?? "#CBD5E1"} oninput={(e) => onpanelstyle("stroke", e.currentTarget.value.toUpperCase())}>
+    <button type="button" class="chip" class:on={panel.shadow === "all"} class:mixed={panel.shadow === "mixed"}
+            aria-pressed={panel.shadow === "all" ? "true" : panel.shadow === "mixed" ? "mixed" : "false"}
+            onclick={() => onpanelstyle("shadow", panel.shadow !== "all")}>Shadow</button>
+  {/if}
+  {#if plainElements?.generics}
+    <div class="segmented" role="group" aria-label="Export as" title="How the element is exported to atvise">
+      {#each GENERIC_EXPORTS as option (option.id)}
+        <button type="button" class:active={plainElements.genericExport === option.id} aria-pressed={plainElements.genericExport === option.id}
+                onclick={() => ongenericexport(option.id)}>{option.label}</button>
+      {/each}
+    </div>
+  {/if}
   {#if plainElements?.tanks}
     {#each TANK_PROBES as probe (probe.id)}
       {@const state = plainElements.tanks[probe.id]}
@@ -601,7 +629,7 @@
     </div>
   {/if}
   {#if plainElements?.branch}
-    <BranchOptions element={plainElements.branch} onchange={onbranchparam}/>
+    <BranchOptions element={plainElements.branch} onchange={onbranchparam} branches={iobranches} onlink={onbranchlink}/>
   {/if}
 {/snippet}
 
@@ -677,6 +705,9 @@
   {/if}
   {#if onvariables}
     <button type="button" onclick={onvariables}>Variables…</button>
+  {/if}
+  {#if onflow}
+    <button type="button" onclick={onflow}>Flow…</button>
   {/if}
 {/snippet}
 

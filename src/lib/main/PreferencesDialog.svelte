@@ -141,7 +141,6 @@
         <p class="settings-note">Saved in this browser, for every app.</p>
         <div class="settings-card">
           {@render toggleRow("Tool hints", "Explain each tool and its shortcuts in the toolbar tooltips.", "toolHints")}
-          {@render toggleRow("View bar on hover", "Keep the view bar hidden at the left edge until you hover it. Turn off to always show the icon rail.", "viewsOnHover")}
         </div>
       {/if}
     </div>

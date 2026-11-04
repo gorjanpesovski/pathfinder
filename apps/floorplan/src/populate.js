@@ -266,7 +266,7 @@ export function furnishOffice(room, style, random = Math.random){
     .filter(Boolean)
     .map((geometry) => boxOf(geometry.extent, DOOR_CLEARANCE));
   if (room.regulated) {
-    const card = thermostatRect(room, style);
+    const card = style.card ?? thermostatRect(room, style);
     blocked.push({ x: card.x - 20, y: card.y - 20, width: card.width + 40, height: card.height + 40 });
   }
 
@@ -356,7 +356,7 @@ function prepare(room, style){
     .filter(Boolean)
     .map((geometry) => boxOf(geometry.extent, DOOR_CLEARANCE));
   if (room.regulated) {
-    const card = thermostatRect(room, style);
+    const card = style.card ?? thermostatRect(room, style);
     blocked.push({ x: card.x - 20, y: card.y - 20, width: card.width + 40, height: card.height + 40 });
   }
   return { outline, area: polygonArea(outline), rect, blocked };
@@ -551,7 +551,38 @@ export function furnishStorage(room, style, random = Math.random){
 
 export const FURNISHABLE = ["office", "meeting", "kitchen", "wc", "storage", "corridor", "technical", "server", "stairs"];
 
-export function furnishForCategory(room, style, random = Math.random){
+function realRoom(room, factor){
+  const scaled = (point) => ({ ...point, x: point.x * factor, y: point.y * factor });
+  const next = { ...room, points: room.points.map(scaled) };
+  if (room.handles) next.handles = room.handles.map((handle) => handle ? {
+    ...handle,
+    in: handle.in ? scaled(handle.in) : handle.in,
+    out: handle.out ? scaled(handle.out) : handle.out
+  } : handle);
+  if (room.radii) next.radii = room.radii.map((radius) => radius * factor);
+  if (room.doors) next.doors = room.doors.map((door) => ({ ...door, width: door.width * factor }));
+  return next;
+}
+
+export function furnishForCategory(room, style, random = Math.random, scale = 1){
+  if (scale === 1) return furnishReal(room, style, random);
+  const factor = 1 / scale;
+  const real = { ...style, roomWidth: style.roomWidth * factor };
+  if (room.regulated) {
+    const card = thermostatRect(room, style);
+    real.card = { x: card.x * factor, y: card.y * factor, width: card.width * factor, height: card.height * factor };
+  }
+  return furnishReal(realRoom(room, factor), real, random).map((item) => ({
+    ...item,
+    cx: round(item.cx * scale),
+    cy: round(item.cy * scale),
+    width: round(item.width * scale),
+    height: round(item.height * scale),
+    scale
+  }));
+}
+
+function furnishReal(room, style, random){
   switch (room.category) {
     case "office": return furnishOffice(room, style, random);
     case "kitchen": return furnishKitchen(room, style, random);

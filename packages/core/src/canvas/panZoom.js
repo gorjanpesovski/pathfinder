@@ -37,7 +37,8 @@ export function panZoom(node, params){
 
   function onPointerDown(event){
     swallowClick = false;
-    const wantsPan = event.button === 1 || (event.button === 0 && (spaceHeld || panTool));
+    const altPan = event.altKey && !event.ctrlKey && !event.metaKey;
+    const wantsPan = event.button === 1 || (event.button === 0 && (spaceHeld || panTool || altPan));
     if (!wantsPan) return;
 
     event.preventDefault();

@@ -5,6 +5,11 @@
   import { cubicOut } from "svelte/easing";
   import HeaderMenu from "./components/HeaderMenu.svelte";
   import Modal from "./components/Modal.svelte";
+  import PageTabs from "./components/PageTabs.svelte";
+  import ProjectCrumb from "./components/ProjectCrumb.svelte";
+  import { cleanDocumentName, defaultDocumentName, fileNameFor, loadAutosave, parseDocument, saveAutosave, serializeDocument } from "./document.js";
+  import { fileAccess, hashText, recallFile, rememberFile } from "./fileStore.js";
+  import { loadText, saveText } from "./settings.js";
 
   const version = __APP_VERSIONS__["settings-generator"];
 
@@ -571,6 +576,7 @@
   }
 
   function handleKey(event){
+    if (fileKeydown(event)) return;
     if (settingsOpen || defaultsOpen) return;
     if (event.key === "Escape") {
       closeOverlays();
@@ -589,15 +595,6 @@
   function handleOutside(event){
     if (event.target.closest?.(".canvas-popover, .title-input, .label-input, [data-hit]")) return;
     closeOverlays();
-  }
-
-  function newDisplay(){
-    const filled = buttonsList.length || layout.length > 1 || layout.some((entry) => entry.rows.length);
-    if (filled && !window.confirm("Start a new display? The current settings and buttons will be removed.")) return;
-    closeOverlays();
-    columns.splice(0, columns.length, { key: nextKey++, sections: [{ key: nextKey++, settings: [] }] });
-    buttonsList.length = 0;
-    settingsTitle = "Naslov";
   }
 
   const DEFAULTS_KEY = "autoSettings.defaults";
@@ -666,25 +663,33 @@
     };
   }
 
-  function applyDefault(entry){
-    const filled = buttonsList.length || layout.length > 1 || layout.some((section) => section.rows.length);
-    if (filled && !window.confirm(`Load "${entry.name}"? The current display will be replaced.`)) return;
-    const display = entry.display;
-    const { columns: nextColumns, buttons: nextButtons } = rekey(display);
+  const BLANK_DISPLAY = snapshot();
+
+  function applyDisplay(display){
+    const source = structuredClone($state.snapshot(display ?? BLANK_DISPLAY));
     closeOverlays();
-    settingsTitle = display.title;
-    buildMode = display.buildMode;
-    elementWidth = display.elementWidth;
-    elementHeight = display.elementHeight;
-    rowFontSize = display.rowFontSize;
-    inputFontSize = display.inputFontSize;
-    buttonSize = display.buttonSize;
-    backgroundFill = display.backgroundFill;
-    settingsFill = display.settingsFill;
-    settingsBackgroundStroke = display.stroke;
-    columns = nextColumns;
-    buttonsList = nextButtons;
-    settingsWidht = display.width;
+    settingsTitle = source.title ?? BLANK_DISPLAY.title;
+    buildMode = source.buildMode ?? BLANK_DISPLAY.buildMode;
+    elementWidth = source.elementWidth ?? BLANK_DISPLAY.elementWidth;
+    elementHeight = source.elementHeight ?? BLANK_DISPLAY.elementHeight;
+    rowFontSize = source.rowFontSize ?? BLANK_DISPLAY.rowFontSize;
+    inputFontSize = source.inputFontSize ?? BLANK_DISPLAY.inputFontSize;
+    buttonSize = source.buttonSize ?? BLANK_DISPLAY.buttonSize;
+    backgroundFill = source.backgroundFill ?? structuredClone(BLANK_DISPLAY.backgroundFill);
+    settingsFill = source.settingsFill ?? structuredClone(BLANK_DISPLAY.settingsFill);
+    settingsBackgroundStroke = source.stroke ?? BLANK_DISPLAY.stroke;
+    columns = source.columns?.length ? source.columns : structuredClone(BLANK_DISPLAY.columns);
+    buttonsList = source.buttons ?? [];
+    settingsWidht = source.width ?? BLANK_DISPLAY.width;
+  }
+
+  function displayFilled(display){
+    return !!display && (display.buttons?.length > 0 || settingCount(display) > 0 || display.columns?.length > 1 || display.columns?.[0]?.sections.length > 1);
+  }
+
+  function applyDefault(entry){
+    if (displayFilled(snapshot()) && !window.confirm(`Load "${entry.name}"? The current page will be replaced.`)) return;
+    applyDisplay({ ...entry.display, ...rekey(entry.display) });
     defaultsOpen = false;
   }
 
@@ -698,10 +703,364 @@
     return display.columns.reduce((sum, column) => sum + column.sections.reduce((inner, section) => inner + section.settings.length, 0), 0);
   }
 
+  function newPageId(){
+    return `page-${crypto.randomUUID().slice(0, 8)}`;
+  }
+
+  function syncKeys(){
+    let highest = 0;
+    const visit = (display) => {
+      for (const column of display?.columns ?? []) {
+        highest = Math.max(highest, column.key);
+        for (const section of column.sections) {
+          highest = Math.max(highest, section.key);
+          for (const setting of section.settings) highest = Math.max(highest, setting.key);
+        }
+      }
+      for (const button of display?.buttons ?? []) highest = Math.max(highest, button.key);
+    };
+    for (const page of pages) visit(page.id === activePage ? snapshot() : page.data);
+    nextKey = highest + 1;
+  }
+
+  const firstPageId = newPageId();
+  let pages = $state([{ id: firstPageId, name: "Page 1", data: null }]);
+  let activePage = $state(firstPageId);
+  let documentName = $state(null);
+  let activePageName = $derived(pages.find((page) => page.id === activePage)?.name ?? "");
+
+  function pageData(page){
+    return page.id === activePage ? snapshot() : page.data;
+  }
+
+  function stashActive(){
+    const page = pages.find((entry) => entry.id === activePage);
+    if (page) page.data = snapshot();
+  }
+
+  function selectPage(pageId){
+    if (pageId === activePage) return;
+    stashActive();
+    activePage = pageId;
+    applyDisplay(pages.find((page) => page.id === pageId).data);
+  }
+
+  function addPage(){
+    const taken = new Set(pages.map((page) => page.name));
+    let index = pages.length + 1;
+    while (taken.has(`Page ${index}`)) index += 1;
+    stashActive();
+    const id = newPageId();
+    pages.push({ id, name: `Page ${index}`, data: null });
+    activePage = id;
+    applyDisplay(null);
+  }
+
+  function movePage(pageId, index){
+    const from = pages.findIndex((page) => page.id === pageId);
+    if (from < 0 || index < 0 || index >= pages.length || index === from) return;
+    const [page] = pages.splice(from, 1);
+    pages.splice(index, 0, page);
+  }
+
+  function duplicatePage(pageId){
+    const index = pages.findIndex((page) => page.id === pageId);
+    const source = pages[index];
+    if (!source) return;
+    const data = structuredClone($state.snapshot(pageData(source)));
+    const taken = new Set(pages.map((page) => page.name));
+    let name = `${source.name} (copy)`;
+    for (let count = 2; taken.has(name); count += 1) name = `${source.name} (copy ${count})`;
+    stashActive();
+    const id = newPageId();
+    pages.splice(index + 1, 0, { id, name, data });
+    activePage = id;
+    applyDisplay(data);
+  }
+
+  function renamePage(pageId, name){
+    const page = pages.find((entry) => entry.id === pageId);
+    if (page) page.name = name;
+  }
+
+  function deletePage(pageId){
+    if (pages.length < 2) return;
+    const index = pages.findIndex((page) => page.id === pageId);
+    const page = pages[index];
+    if (!page) return;
+    if (displayFilled(pageData(page)) && !window.confirm(`Delete "${page.name}" and everything on it?`)) return;
+    pages.splice(index, 1);
+    if (pageId !== activePage) return;
+    activePage = pages[Math.min(index, pages.length - 1)].id;
+    applyDisplay(pages.find((entry) => entry.id === activePage).data);
+  }
+
+  function currentDocument(name = documentName){
+    return serializeDocument({
+      name,
+      active: activePage,
+      settings: {},
+      pages: pages.map((page) => ({ id: page.id, name: page.name, data: page.id === activePage ? snapshot() : $state.snapshot(page.data) }))
+    });
+  }
+
+  function applyDocument(doc){
+    documentName = doc.name;
+    pages = doc.pages;
+    activePage = doc.active;
+    applyDisplay(pages.find((page) => page.id === activePage).data);
+    syncKeys();
+  }
+
+  function projectHash(text){
+    return hashText(text.replace(/"savedAt":"[^"]*",?/, "").replace(/"active":"page-[^"]*",?/, ""));
+  }
+
+  const restored = loadAutosave();
+  if (restored) applyDocument(restored);
+
+  let documentText = $derived(currentDocument());
+  let documentHash = $derived(projectHash(documentText));
+  let savedHash = $state(loadText("autoSettings.savedHash", ""));
+  $effect(() => saveText("autoSettings.savedHash", savedHash));
+  let unsaved = $derived(documentHash !== savedHash);
+  let autosaveFile = $state(loadText("autoSettings.autosaveFile", "false") === "true");
+  $effect(() => saveText("autoSettings.autosaveFile", String(autosaveFile)));
+  let fileWriting = $state(false);
+  let fileHandle = $state.raw(null);
+  let fileAccessState = $state("none");
+  let projectTitle = $derived(documentName ?? "Untitled project");
+  let projectStatus = $derived(
+    fileWriting ? "saving"
+    : autosaveFile && fileHandle && fileAccessState !== "granted" ? "paused"
+    : unsaved ? (autosaveFile && fileHandle ? "pending" : fileHandle || savedHash ? "unsaved" : "unlinked")
+    : autosaveFile && fileHandle ? "autosaved" : "saved"
+  );
+
+  let fileNotice = $state(null);
+  let fileNoticeTimer;
+
+  function showFileNotice(text){
+    fileNotice = text;
+    clearTimeout(fileNoticeTimer);
+    fileNoticeTimer = setTimeout(() => fileNotice = null, 2400);
+  }
+
+  let browserTimer;
+  $effect(() => {
+    const text = documentText;
+    clearTimeout(browserTimer);
+    browserTimer = setTimeout(() => saveAutosave(text), 400);
+  });
+
+  let fileTimer;
+  $effect(() => {
+    const hash = documentHash;
+    clearTimeout(fileTimer);
+    if (!autosaveFile || !fileHandle || fileAccessState !== "granted" || hash === savedHash) return;
+    fileTimer = setTimeout(autosaveToFile, 1500);
+  });
+
+  async function autosaveToFile(){
+    if (fileWriting || !fileHandle) return;
+    try {
+      await writeProject(fileHandle, documentName);
+    } catch (error) {
+      fileAccessState = await fileAccess(fileHandle);
+      if (fileAccessState === "granted") showFileNotice(`Autosave failed: ${error.message}`);
+    }
+  }
+
+  function linkFile(handle, access){
+    fileHandle = handle;
+    fileAccessState = handle ? access : "none";
+    rememberFile(handle);
+  }
+
+  async function ensureAccess(){
+    if (!fileHandle) return false;
+    if (fileAccessState !== "granted") fileAccessState = await fileAccess(fileHandle, true);
+    return fileAccessState === "granted";
+  }
+
+  async function resumeAutosave(){
+    if (await ensureAccess()) autosaveToFile();
+  }
+
+  async function setAutosaveFile(on){
+    if (!on) {
+      autosaveFile = false;
+      return;
+    }
+    if (!fileHandle) await saveProjectAs();
+    if (!fileHandle || !(await ensureAccess())) return;
+    autosaveFile = true;
+  }
+
+  const FILE_TYPES = [{ description: "Auto Settings project", accept: { "application/json": [".json"] } }];
+  const PICKER_ID = "auto-settings-project";
+  const canPickFiles = typeof window !== "undefined" && typeof window.showSaveFilePicker === "function";
+
+  recallFile().then(async (handle) => {
+    if (!handle || fileHandle || !canPickFiles || cleanDocumentName(handle.name) !== documentName) return;
+    fileHandle = handle;
+    fileAccessState = await fileAccess(handle);
+  });
+
+  function saveFailed(error){
+    if (error?.name !== "AbortError") showFileNotice(`Could not save: ${error.message}`);
+  }
+
+  async function writeProject(handle, name, adopt = true){
+    const text = currentDocument(name);
+    const hash = projectHash(text);
+    fileWriting = true;
+    try {
+      const writable = await handle.createWritable();
+      await writable.write(text);
+      await writable.close();
+      if (adopt) savedHash = hash;
+    } finally {
+      fileWriting = false;
+    }
+  }
+
+  async function saveProject(){
+    if (!fileHandle) return saveProjectAs();
+    if (!(await ensureAccess())) return saveProjectAs();
+    try {
+      await writeProject(fileHandle, documentName);
+      showFileNotice(`Saved to ${fileHandle.name}`);
+    } catch (error) {
+      saveFailed(error);
+    }
+  }
+
+  async function saveProjectAs(copy = false){
+    if (!canPickFiles) {
+      downloadProject(documentName ?? defaultDocumentName(), !copy);
+      return;
+    }
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: fileNameFor(documentName ?? defaultDocumentName()),
+        types: FILE_TYPES,
+        id: PICKER_ID,
+        ...(fileHandle ? { startIn: fileHandle } : {})
+      });
+      const name = cleanDocumentName(handle.name);
+      if (!copy) documentName = name;
+      await writeProject(handle, name, !copy);
+      if (!copy) linkFile(handle, "granted");
+      showFileNotice(copy ? `Saved a copy to ${handle.name}` : `Saved to ${handle.name}`);
+    } catch (error) {
+      saveFailed(error);
+    }
+  }
+
+  function downloadProject(name = documentName ?? defaultDocumentName(), adopt = false){
+    const fileName = fileNameFor(name);
+    const clean = cleanDocumentName(fileName);
+    if (adopt) {
+      documentName = clean;
+      linkFile(null);
+    }
+    const text = currentDocument(clean);
+    if (adopt) savedHash = projectHash(text);
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showFileNotice(`Downloaded ${fileName}`);
+  }
+
+  let pickedFileName = null;
+
+  function pickFileText(){
+    return new Promise((resolve, reject) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return reject(Object.assign(new Error("No file"), { name: "AbortError" }));
+        pickedFileName = file.name;
+        resolve(await file.text());
+      };
+      input.click();
+    });
+  }
+
+  function newProject(){
+    const pending = unsaved && pages.some((page) => displayFilled(pageData(page))) && !(autosaveFile && fileHandle && fileAccessState === "granted");
+    if (pending && !window.confirm(`Start a new project? Unsaved changes in "${projectTitle}" will be lost.`)) return;
+    const id = newPageId();
+    applyDocument({ name: null, active: id, settings: {}, pages: [{ id, name: "Page 1", data: null }] });
+    linkFile(null);
+    savedHash = "";
+    showFileNotice("New project");
+  }
+
+  async function openProject(){
+    try {
+      if (typeof window.showOpenFilePicker === "function") {
+        const [handle] = await window.showOpenFilePicker({ types: FILE_TYPES, id: PICKER_ID });
+        applyDocument(parseDocument(await (await handle.getFile()).text()));
+        documentName = cleanDocumentName(handle.name) ?? documentName;
+        linkFile(handle, await fileAccess(handle));
+        savedHash = projectHash(currentDocument());
+        showFileNotice(`Opened ${handle.name}`);
+      } else {
+        applyDocument(parseDocument(await pickFileText()));
+        linkFile(null);
+        documentName = cleanDocumentName(pickedFileName) ?? documentName;
+        savedHash = projectHash(currentDocument());
+        showFileNotice("Project opened");
+      }
+    } catch (error) {
+      if (error?.name !== "AbortError") showFileNotice(`Could not open: ${error.message}`);
+    }
+  }
+
+  function renameProject(value){
+    const clean = cleanDocumentName(value);
+    if (clean) documentName = clean;
+  }
+
+  function fileKeydown(event){
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+    const key = event.key.toLowerCase();
+    if (key === "s") {
+      event.preventDefault();
+      if (event.shiftKey) saveProjectAs();
+      else saveProject();
+      return true;
+    }
+    if (key === "o" && !event.shiftKey) {
+      event.preventDefault();
+      openProject();
+      return true;
+    }
+    return false;
+  }
+
   let fileItems = $derived([
-    { label: "New display", hint: "Start with an empty settings box", onclick: newDisplay },
+    { label: "New project", hint: "Start an empty project", onclick: newProject },
+    { label: "Open…", shortcut: "Ctrl+O", onclick: openProject },
     { separator: true },
-    { label: "Save as default…", hint: "Keep this display to start from later, for example a fan coil unit", onclick: () => defaultsOpen = true },
+    { label: "Save", shortcut: "Ctrl+S", hint: fileHandle ? "Update the current file" : "Choose where to save the project", onclick: saveProject },
+    { label: "Save as…", shortcut: "Ctrl+Shift+S", hint: "New name or folder, keep working in the new file", onclick: () => saveProjectAs() },
+    { label: "Save a copy…", hint: "Keep working in this file", onclick: () => saveProjectAs(true) },
+    { label: "Download", hint: "Put a copy in the Downloads folder", onclick: () => downloadProject() },
+    canPickFiles
+      ? { toggle: true, label: "Autosave to file", checked: autosaveFile, onchange: setAutosaveFile, hint: autosaveFile ? "Every change is written to the project file" : "Write every change to the project file" }
+      : { note: "This browser can't pick a folder, so projects go to Downloads. Use Chrome or Edge to choose where to save." },
+    { separator: true },
+    { label: "Save as default…", hint: "Keep this page to start from later, for example a fan coil unit", onclick: () => defaultsOpen = true },
     { label: "Load default…", hint: savedDefaults.length ? `${savedDefaults.length} saved` : "Nothing saved yet", onclick: () => defaultsOpen = true },
     { separator: true },
     { label: "Settings…", hint: "Element size, fonts and colours", onclick: () => settingsOpen = true },
@@ -765,12 +1124,6 @@
     background: #e2e8f0;
   }
 
-  .app-name {
-    font-size: 13px;
-    font-weight: 500;
-    color: #0f172a;
-  }
-
   .export-icon {
     width: 16px;
     height: 16px;
@@ -807,7 +1160,7 @@
   .app-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    height: calc(100dvh - 44px);
+    height: calc(100dvh - 84px);
     padding: 12px;
     box-sizing: border-box;
   }
@@ -833,12 +1186,20 @@
     color: #94a3b8;
   }
 
-  .app-version {
-    position: absolute;
-    right: 14px;
-    bottom: 6px;
-    font-size: 11px;
-    color: #94a3b8;
+  .file-notice {
+    position: fixed;
+    left: 50%;
+    bottom: 56px;
+    z-index: 80;
+    transform: translateX(-50%);
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: #0f172a;
+    font-size: 12px;
+    font-weight: 500;
+    color: #ffffff;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.2);
+    pointer-events: none;
   }
 
   .svg-container {
@@ -1374,7 +1735,7 @@
 
   .setting-control input[type="text"] {
     width: 96px;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
   }
 
   .setting-control input[type="color"] {
@@ -1630,7 +1991,7 @@
 </style>
 
 <svelte:head>
-  <title>Auto Settings</title>
+  <title>{unsaved && !(autosaveFile && fileHandle) ? "• " : ""}{projectTitle} — Auto Settings</title>
 </svelte:head>
 
 <svelte:window onkeydown={handleKey} onpointerdown={handleOutside} onpointermove={movePointer} onpointerup={releasePointer}
@@ -1682,10 +2043,12 @@
       <a class="logo-link" href="{base}/" title="Main · Auto Settings {version} · commit {__APP_COMMIT__}"><img class="logo" src={logo} alt="Auto Settings"></a>
     </div>
     <nav class="menus" aria-label="Main menu">
-      <HeaderMenu label="File" items={fileItems} width={270}/>
+      <HeaderMenu label="File" items={fileItems} width={290}
+                  status={{ label: "Saving to", value: fileHandle?.name ?? null, empty: "Not saved to a file yet" }}/>
     </nav>
     <span class="header-divider" aria-hidden="true"></span>
-    <span class="app-name">Auto Settings</span>
+    <ProjectCrumb name={projectTitle} view={activePageName} fileName={fileHandle?.name ?? null} status={projectStatus}
+                  onrename={renameProject} onresume={resumeAutosave}/>
   </div>
   <button class="export-button" class:copied={copySuccess} type="button" onclick={handleConfiguration}>
     <svg class="export-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1702,7 +2065,6 @@
 
 <div class="app-layout">
   <div class="viewer-section">
-    <span class="app-version" title="Auto Settings {version} · commit {__APP_COMMIT__}">{version}</span>
     <p class="viewer-hint">Hover the display and click + to add. Click a label or the title to rename it, click a control to change its type. Drag a row to reorder it, drag a box's side to resize.</p>
     <div class="svg-container" class:resizing={!!resizing} bind:this={viewer}>
       <svg class="preview-svg" class:moving={!!dragging || !!resizing} bind:this={previewSvg} width="{displayWidth}" height="{displayHeight}" viewBox="0 0 {displayWidth} {displayHeight}">
@@ -1935,6 +2297,13 @@
     </div>
   </div>
 </div>
+
+<PageTabs {pages} active={activePage} onselect={selectPage} onadd={addPage} onrename={renamePage} ondelete={deletePage}
+          onmove={movePage} onduplicate={duplicatePage}
+          version={version} build={__APP_COMMIT__}/>
+{#if fileNotice}
+  <div class="file-notice" role="status">{fileNotice}</div>
+{/if}
 
 {#if defaultsOpen}
   <Modal title="Defaults" subtitle="Saved displays to start from, kept in this browser" width={520} onclose={() => defaultsOpen = false}>

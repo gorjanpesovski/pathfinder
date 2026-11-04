@@ -45,6 +45,7 @@ export function createPipes(ctx){
         const route = routes.get(entry.pipe.id);
         if (!route) continue;
         for (const fitting of entry.pipe.fittings ?? []) {
+          if (fitting.t <= 0 || fitting.t >= 1) continue;
           const spot = entry.spots.get(fitting.id);
           const t = spot ? keepSpot(route, spot, spot.horizontal, route.length === spot.legs ? spot.leg : null) : null;
           if (t !== null) fitting.t = ctx.round4(Math.min(0.98, Math.max(0.02, t)));

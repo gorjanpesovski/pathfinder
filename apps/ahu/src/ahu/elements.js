@@ -16,33 +16,35 @@ export const MEASURES = {
 };
 
 export const INDICATORS = {
-    dpSwitch: { name: "ΔP switch", sprite: "dpSwitch", width: 32, height: 32, scale: 1.25 },
+    dpSwitch: { name: "ΔP switch", sprite: "dpSwitch", width: 35, height: 35, scale: 1 },
     alarm: { name: "Alarm", sprite: "alarm", width: 80, height: 80, scale: 0.7 },
-    status: { name: "Status", sprite: "statusIndicator", width: 30, height: 30, scale: 28 / 30 }
+    status: { name: "Status", sprite: "statusIndicator", width: 22, height: 22, scale: 1 },
+    mode: { name: "Heat/cool mode", sprite: "statusIndicator", width: 22, height: 22, scale: 1, args: { trueColor: "#EF4444", falseColor: "#3B82F6" } }
 };
 
 export const FITTINGS = {
     pump: { name: "Pump", sprite: "pump", width: 55, height: 55, scale: 0.75 },
-    valve: { name: "Valve", sprite: "threeWayValve", width: 22, height: 30.6, axis: 19.545, scale: 1.5 }
+    valve: { name: "Valve", sprite: "threeWayValve", width: 50, height: 68.333, axis: 41.667, scale: 0.66 }
 };
 
 export const ELEMENT_TYPES = {
     damper: { name: "Damper", sprite: "damper", width: 103, height: 241.49, axis: 139.73, measures: ["position"], setpoints: [], indicators: [], baseMeasure: "position" },
     filter: { name: "Filter", sprite: "filter", width: 103, height: 203, measures: ["pressure"], setpoints: [], indicators: ["dpSwitch", "alarm"] },
     fan: { name: "Fan", sprite: "fan", width: 102, height: 102, directional: true, measures: ["speed", "pressure", "flow"], setpoints: ["speed", "pressure", "flow"], indicators: ["status", "dpSwitch", "alarm"] },
-    temperatureSensor: { name: "Temperature sensor", sprite: "temperatureSensor", width: 32, height: 32, scale: 1.25, measures: ["temperature"], setpoints: ["temperature"], indicators: ["alarm"] },
-    humiditySensor: { name: "Humidity sensor", sprite: "humiditySensor", width: 32, height: 32, scale: 1.25, measures: ["humidity"], setpoints: ["humidity"], indicators: [] },
-    pressureSensor: { name: "Pressure sensor", sprite: "pressureSensor", width: 32, height: 32, scale: 1.25, measures: ["pressure"], setpoints: ["pressure"], indicators: [] },
-    flowSensor: { name: "Air flow sensor", sprite: "flowSensor", width: 32, height: 32, scale: 1.25, measures: ["flow"], setpoints: [], indicators: [] },
-    vocSensor: { name: "VOC sensor", sprite: "vocSensor", width: 32, height: 32, scale: 1.25, measures: ["voc"], setpoints: [], indicators: [] },
+    temperatureSensor: { name: "Temperature sensor", sprite: "temperatureSensor", width: 35, height: 35, scale: 1, measures: ["temperature"], setpoints: ["temperature"], indicators: ["alarm"] },
+    humiditySensor: { name: "Humidity sensor", sprite: "humiditySensor", width: 35, height: 35, scale: 1, measures: ["humidity"], setpoints: ["humidity"], indicators: [] },
+    pressureSensor: { name: "Pressure sensor", sprite: "pressureSensor", width: 35, height: 35, scale: 1, measures: ["pressure"], setpoints: ["pressure"], indicators: [] },
+    flowSensor: { name: "Air flow sensor", sprite: "flowSensor", width: 35, height: 35, scale: 1, measures: ["flow"], setpoints: [], indicators: [] },
+    vocSensor: { name: "VOC sensor", sprite: "vocSensor", width: 35, height: 35, scale: 1, measures: ["voc"], setpoints: [], indicators: [] },
     dxCoil: { name: "DX cooling coil", sprite: "coldWaterCoils", width: 103, height: 203, measures: [], setpoints: [], indicators: ["status"] },
     silencer: { name: "Silencer", sprite: "silencer", width: 103, height: 203, measures: [], setpoints: [], indicators: [] },
-    co2Sensor: { name: "CO₂ sensor", sprite: "co2Sensor", width: 32, height: 32, scale: 1.25, measures: ["co2"], setpoints: ["co2"], indicators: [] },
+    co2Sensor: { name: "CO₂ sensor", sprite: "co2Sensor", width: 35, height: 35, scale: 1, measures: ["co2"], setpoints: ["co2"], indicators: [] },
     hotWaterCoils: { name: "Hot water coil", sprite: "hotWaterCoils", width: 103, height: 203, measures: ["position", "temperature"], setpoints: [], indicators: ["alarm"], fittings: ["pump", "valve"], water: { supply: "#EF4444", return: "#830B0B" } },
     coldWaterCoils: { name: "Cold water coil", sprite: "coldWaterCoils", width: 103, height: 203, measures: ["position", "temperature"], setpoints: [], indicators: ["alarm"], fittings: ["pump", "valve"], water: { supply: "#3B82F6", return: "#063888" } },
+    heatCoolCoils: { name: "Heating/cooling coil", sprite: "heatCoolCoils", width: 103, height: 203, measures: ["position", "temperature"], setpoints: [], indicators: ["mode", "alarm"], fittings: ["pump", "valve"], water: { supply: "#A855F7", return: "#4C1D95" } },
     electricHeater: { name: "Electric heater", sprite: "electricHeater", width: 103, height: 203, measures: ["power"], setpoints: [], indicators: ["alarm"] },
     humidifier: { name: "Humidifier", sprite: "humidifier", width: 103, height: 221, axis: 101.5, measures: ["output"], setpoints: [], indicators: ["status", "alarm"] },
-    frostThermostat: { name: "Frost thermostat", sprite: "frostThermostat", width: 32, height: 32, scale: 1.25, measures: ["temperature"], setpoints: [], indicators: ["alarm"] }
+    frostThermostat: { name: "Frost thermostat", sprite: "frostThermostat", width: 35, height: 35, scale: 1, measures: ["temperature"], setpoints: [], indicators: ["alarm"] }
 };
 
 export const RECUPERATION_TYPES = {
@@ -54,7 +56,7 @@ export const DEFAULT_ICON_NAMES = {
     damper: "Zaluzija",
     filter: "Filter",
     fan: "Ventilator",
-    temperatureSensor: "Temperaturni_Sezor",
+    temperatureSensor: "Temperaturni_Senzor",
     humiditySensor: "Senzor_Vlaznosti",
     pressureSensor: "Tlacni_Senzor",
     co2Sensor: "",
@@ -64,12 +66,14 @@ export const DEFAULT_ICON_NAMES = {
     silencer: "",
     hotWaterCoils: "Grelec",
     coldWaterCoils: "Hladilec",
+    heatCoolCoils: "Kombiniran_Grelec_Hladilec",
     electricHeater: "",
     humidifier: "Vlazilec",
     frostThermostat: "Varnostni_Termostat",
     dpSwitch: "Delta_P",
     alarm: "Opozorilo",
     status: "SYSTEM.LIBRARY.PROJECT.OBJECTDISPLAYS.7.%20Indikatorji.General",
+    mode: "SYSTEM.LIBRARY.PROJECT.OBJECTDISPLAYS.7.%20Indikatorji.General",
     pump: "Crpalka",
     valve: "Trismerni_Ventil",
     "plate-heat-exchanger": "",

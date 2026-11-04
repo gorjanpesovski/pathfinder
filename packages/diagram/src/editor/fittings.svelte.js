@@ -1,15 +1,15 @@
 import { copyFittings, pasteTargets } from "../fittingPaste.js";
-import { nextFittingName, fittingLabel } from "../fittingLabel.js";
+import { nextFittingName } from "../fittingLabel.js";
 import { readoutSpec, meterOptions, meterReadouts, readoutScaleOf, readoutExtent, readoutRows } from "../readout.js";
-import { elementBox, elementLabel, textWidth, labelCentre, nameAnchorAt } from "../label.js";
 import { fittingBox, fittingTargets } from "../fittingAlign.js";
 import { dragPointer, unionBox } from "@pathfinder/core/tools/move.js";
 import { HYDRONIC_ELEMENTS } from "../elements.js";
 import { contains, alignOffsets, distributeOffsets } from "@pathfinder/core/tools/align.js";
 import { fittingPose, orientAngle } from "../geometry.js";
-import { projectOnRoute, cornerLegs, routePoint } from "../route.js";
-import { valveCorner, cornerFlip } from "../valvePorts.js";
+import { projectOnRoute, cornerLegs, routePoint, isFreeEnd } from "../route.js";
+import { valveCorner, valveJunction, cornerFlip } from "../valvePorts.js";
 import { placeSensors } from "../meter.js";
+import { tidyPipe } from "../autoroute.js";
 
 export function createFittings(ctx){
   function copyFittingSelection(event){
@@ -87,34 +87,6 @@ export function createFittings(ctx){
     for (const { fitting } of ctx.fittingGroup) delete fitting.readoutOffset;
   }
 
-  function beginNameDrag(event, owner, fittingId){
-    const target = fittingId === null ? owner : owner.fittings?.find((entry) => entry.id === fittingId);
-    if (!target) return;
-    const frame = () => fittingId === null ? elementBox(owner) : fittingBox(ctx.pipeRoutes.get(owner.id), target);
-    const label = fittingId === null ? elementLabel(owner) : fittingLabel(ctx.pipeRoutes.get(owner.id), target, ctx.fittingNames.get(target.id));
-    const width = event.target instanceof SVGGraphicsElement ? event.target.getBBox().width : textWidth(target.name, label.size);
-    if (fittingId === null) {
-      if (!ctx.selectionIds.includes(owner.id)) ctx.selectShape(owner.id);
-    } else {
-      ctx.selectedId = null;
-      ctx.clearSubSelection();
-      ctx.selectedFitting = { pipeId: owner.id, fittingId };
-    }
-    const start = ctx.toCanvas(event);
-    if (!start) return;
-    const origin = labelCentre(label, width);
-    ctx.history.beginGesture();
-    dragPointer(ctx.svgEl, event, {
-      onmove: (next) => {
-        const point = ctx.toCanvas(next);
-        if (!point) return;
-        delete target.nameOffset;
-        target.nameAnchor = nameAnchorAt(frame(), { x: origin.x + point.x - start.x, y: origin.y + point.y - start.y }, width, label.height);
-      },
-      onend: () => ctx.history.endGesture()
-    });
-  }
-
   function setFittingName(value){
     const entry = ctx.activeFitting;
     if (!entry) return;
@@ -124,27 +96,6 @@ export function createFittings(ctx){
   function setReadoutScale(value){
     ctx.editKey = "readoutScale";
     for (const { fitting } of ctx.fittingGroup) if (readoutSpec(fitting.type)) fitting.readoutScale = value;
-  }
-
-  function beginReadoutDrag(event, pipe, fittingId){
-    ctx.selectedId = null;
-    ctx.clearSubSelection();
-    ctx.selectedFitting = { pipeId: pipe.id, fittingId };
-    const fitting = pipe.fittings?.find((entry) => entry.id === fittingId);
-    const box = ctx.readoutBoxes.get(fittingId);
-    const start = ctx.toCanvas(event);
-    if (!fitting || !box || !start) return;
-    const origin = { x: box.x + box.width / 2 - box.pose.x, y: box.y + box.height / 2 - box.pose.y };
-
-    ctx.history.beginGesture();
-    dragPointer(ctx.svgEl, event, {
-      onmove: (next) => {
-        const point = ctx.toCanvas(next);
-        if (!point) return;
-        fitting.readoutOffset = { x: Math.round(origin.x + point.x - start.x), y: Math.round(origin.y + point.y - start.y) };
-      },
-      onend: () => ctx.history.endGesture()
-    });
   }
 
   function setFittingScale(value){
@@ -250,6 +201,7 @@ export function createFittings(ctx){
     let fitting = pipe.fittings?.find((entry) => entry.id === fittingId);
     if (!fitting) return;
     const size = (HYDRONIC_ELEMENTS[fitting.type]?.width ?? 0) * (fitting.scale ?? 1);
+    if (beginJointDrag(event, pipe, fitting, size)) return;
     const roaming = fitting.meterOf !== undefined;
     let host = pipe;
 
@@ -272,6 +224,31 @@ export function createFittings(ctx){
         }
         const route = ctx.pipeRoutes.get(host.id);
         if (!route) return;
+        const joint = HYDRONIC_ELEMENTS[fitting.type]?.junction
+          ? valveJunction(point, ctx.shapes, ctx.pipeRoutes, Math.max(10, 14 / ctx.viewport.zoom), fitting.type, orientAngle)
+          : null;
+        const neighbour = joint && joint.pipeId !== host.id && [host.from, host.to].some((end) => end?.pipe === joint.pipeId && end.fitting === undefined)
+          ? ctx.shapeById(joint.pipeId) : null;
+        if (neighbour && !neighbour.locked) {
+          const { leg, ...rest } = $state.snapshot(fitting);
+          const moved = { ...rest, t: Math.round(joint.t * 1000000) / 1000000, flip: joint.flip };
+          host.fittings = host.fittings.filter((entry) => entry.id !== moved.id);
+          neighbour.fittings = [...(neighbour.fittings ?? []), moved];
+          for (const other of ctx.shapes) {
+            if (other.kind !== "pipe") continue;
+            for (const end of ["from", "to"]) if (other[end]?.fitting === moved.id) other[end] = { ...other[end], pipe: neighbour.id };
+          }
+          host = neighbour;
+          fitting = host.fittings.find((entry) => entry.id === moved.id);
+          ctx.selectedFitting = { pipeId: host.id, fittingId };
+          return;
+        }
+        if (joint?.pipeId === host.id) {
+          fitting.t = Math.round(joint.t * 1000000) / 1000000;
+          fitting.flip = joint.flip;
+          delete fitting.leg;
+          return;
+        }
         const corner = HYDRONIC_ELEMENTS[fitting.type]?.junction
           ? valveCorner(point, new Map([[host.id, route]]), Math.max(10, 14 / ctx.viewport.zoom), fitting.type, orientAngle, fitting.leg ?? "before")
           : null;
@@ -284,13 +261,75 @@ export function createFittings(ctx){
         fitting.t = ctx.round4(hit.t);
         delete fitting.leg;
       },
+      onend: () => {
+        if (HYDRONIC_ELEMENTS[fitting.type]?.junction) joinValve(host, fitting);
+        ctx.history.endGesture();
+      }
+    });
+  }
+
+  function jointEnd(pipe, fitting){
+    if (!HYDRONIC_ELEMENTS[fitting.type]?.junction) return null;
+    if (fitting.t >= 0.999 && isFreeEnd(pipe.to)) return "to";
+    if (fitting.t <= 0.001 && isFreeEnd(pipe.from)) return "from";
+    return null;
+  }
+
+  function beginJointDrag(event, pipe, fitting, size){
+    const key = jointEnd(pipe, fitting);
+    const route = ctx.pipeRoutes.get(pipe.id);
+    if (!key || !route || route.length < 2) return false;
+    const spot = key === "to" ? route[route.length - 1] : route[0];
+    const inner = key === "to" ? route[route.length - 2] : route[0 + 1];
+    const axis = Math.abs(spot.x - inner.x) > Math.abs(spot.y - inner.y) ? "x" : "y";
+    const across = axis === "x" ? "y" : "x";
+    const outward = Math.sign(spot[axis] - inner[axis]) || 1;
+    const near = (point) => Math.abs(point.x - spot.x) < 0.5 && Math.abs(point.y - spot.y) < 0.5;
+    const mates = [];
+    let limit = Infinity;
+    for (const other of ctx.shapes) {
+      if (other.kind !== "pipe" || other.id === pipe.id) continue;
+      const path = ctx.pipeRoutes.get(other.id);
+      if (!path || path.length < 2) continue;
+      for (const end of ["from", "to"]) {
+        const joined = other[end]?.pipe === pipe.id && other[end]?.fitting === fitting.id;
+        const touching = isFreeEnd(other[end]) && near(other[end]);
+        if (!joined && !touching) continue;
+        if (touching) mates.push({ pipe: other, end });
+        const next = end === "from" ? path[1] : path[path.length - 2];
+        const ahead = (next[axis] - spot[axis]) * outward;
+        if (Math.abs(next[across] - spot[across]) < 0.5 && ahead > 0) limit = Math.min(limit, ahead);
+      }
+    }
+    const low = -Math.max(0, Math.abs(spot[axis] - inner[axis]) - size / 2);
+    const high = Number.isFinite(limit) ? Math.max(0, limit - size / 2) : Infinity;
+    const start = ctx.toCanvas(event);
+    if (!start) return true;
+
+    ctx.history.beginGesture();
+    dragPointer(ctx.svgEl, event, {
+      onmove: (next) => {
+        const point = ctx.toCanvas(next);
+        if (!point) return;
+        const shift = Math.min(high, Math.max(low, (point[axis] - start[axis]) * outward));
+        const moved = { ...spot, [axis]: ctx.round2(spot[axis] + shift * outward) };
+        pipe[key] = { x: moved.x, y: moved.y };
+        for (const mate of mates) mate.pipe[mate.end] = { x: moved.x, y: moved.y };
+      },
       onend: () => ctx.history.endGesture()
     });
+    return true;
   }
 
   function turnFitting(){
     for (const { pipe, fitting } of ctx.turnable) {
       const route = ctx.pipeRoutes.get(pipe.id);
+      if (jointEnd(pipe, fitting)) {
+        fitting.rotation = (fittingPose(route, fitting).rotation + 270) % 360;
+        const tidy = tidyPipe($state.snapshot(ctx.shapes), pipe.id);
+        if (tidy) Object.assign(pipe, tidy);
+        continue;
+      }
       const legs = cornerLegs(route, routePoint(route, fitting.t));
       const leg = fitting.leg === "after" ? "before" : "after";
       const flip = cornerFlip(fitting.type, legs, leg, orientAngle);
@@ -301,7 +340,11 @@ export function createFittings(ctx){
 
   function flipFitting(){
     const corners = new Set(ctx.turnable.map(({ fitting }) => fitting.id));
-    for (const { fitting } of ctx.fittingGroup) if (HYDRONIC_ELEMENTS[fitting.type]?.orient !== "upright" && !corners.has(fitting.id)) fitting.flip = !fitting.flip;
+    for (const { fitting } of ctx.fittingGroup) {
+      if (HYDRONIC_ELEMENTS[fitting.type]?.orient === "upright" || corners.has(fitting.id)) continue;
+      if (Number.isFinite(fitting.rotation)) fitting.rotation = (fitting.rotation + 180) % 360;
+      else fitting.flip = !fitting.flip;
+    }
   }
 
   function removeFitting(){
@@ -352,5 +395,5 @@ export function createFittings(ctx){
     entry.fitting.name = value.trim();
   }
 
-  return { copyFittingSelection, pasteFittings, setFittingReadout, keepReadoutGap, setMeterReadout, resetReadoutPosition, beginNameDrag, setFittingName, setReadoutScale, beginReadoutDrag, setFittingScale, setFittingNameSize, sameFitting, fittingsIn, beginFittingDrag, beginFittingGroupDrag, alignFittings, distributeFittings, applyFittingTargets, beginFittingSingleDrag, turnFitting, flipFitting, removeFitting, placeFitting, joinValve, commitFittingRename };
+  return { jointEnd, copyFittingSelection, pasteFittings, setFittingReadout, keepReadoutGap, setMeterReadout, resetReadoutPosition, setFittingName, setReadoutScale, setFittingScale, setFittingNameSize, sameFitting, fittingsIn, beginFittingDrag, beginFittingGroupDrag, alignFittings, distributeFittings, applyFittingTargets, beginFittingSingleDrag, turnFitting, flipFitting, removeFitting, placeFitting, joinValve, commitFittingRename };
 }

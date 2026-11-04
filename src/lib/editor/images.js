@@ -32,7 +32,12 @@ export function createImages(ctx){
 
   function fitImage(){
     const image = ctx.selectedShape?.kind === "image" ? ctx.selectedShape : null;
-    if (image) Object.assign(image, imageFit(image.width, image.height));
+    if (!image) return;
+    const turned = Math.abs(Math.sin((image.rotation ?? 0) * Math.PI / 180)) > 0.5;
+    const fit = imageFit(turned ? image.height : image.width, turned ? image.width : image.height);
+    const width = turned ? fit.height : fit.width;
+    const height = turned ? fit.width : fit.height;
+    Object.assign(image, { width, height, x: ctx.round2(fit.x + (fit.width - width) / 2), y: ctx.round2(fit.y + (fit.height - height) / 2) });
   }
 
   function setImageOpacity(value){

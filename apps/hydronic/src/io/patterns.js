@@ -107,6 +107,45 @@ export const ROLES = [
   { id: "outdoor", label: "Outdoor temperature", kind: "AI", station: true }
 ];
 
+export const BRANCH_TYPES = [
+  { id: "Heating", label: "Heating" },
+  { id: "Cooling", label: "Cooling" },
+  { id: "Combined", label: "Heating + Cooling" }
+];
+
+export function branchTypeLabel(type){
+  return BRANCH_TYPES.find((entry) => entry.id === type)?.label ?? type;
+}
+
+export const THERMOSTAT_MODES = [
+  { id: "none", label: "None" },
+  { id: "physical", label: "Physical" },
+  { id: "virtual", label: "Virtual" }
+];
+
+export function needsMode(branch){
+  return branch.type !== "Combined";
+}
+
+export function physicalThermostat(branch){
+  return branch.thermostat === "physical";
+}
+
+export function branchRoles(branch){
+  return ["pump", ...(branch.valve ? ["valve"] : []), "supply", "thermostat"];
+}
+
+export function requiredRoles(branch){
+  return [...(branch.valve ? ["pump", "valve", "supply"] : ["pump"]), ...(physicalThermostat(branch) ? ["thermostat"] : [])];
+}
+
+export function branchTemplate(branch){
+  if (branch.thermostat === "virtual") return null;
+  if (branch.type === "Combined") return branch.valve ? "combined" : "combinedPump";
+  const base = { Heating: "heating", Cooling: "cooling" }[branch.type];
+  return base ? `${base}${branch.valve ? "" : "Pump"}` : null;
+}
+
 export function roleOf(id){
   return ROLES.find((role) => role.id === id) ?? null;
 }
@@ -115,7 +154,7 @@ function same(name){
   return { plain: name, active: name };
 }
 
-export function branchInputs(points, branchId){
+export function branchInputs(points, branchId, required = ["pump", "valve", "supply", "outdoor"]){
   const found = {};
   const duplicates = new Set();
   for (const point of points) {
@@ -125,13 +164,13 @@ export function branchInputs(points, branchId){
     if (found[role.id]) duplicates.add(role.id);
     else found[role.id] = point;
   }
-  const missing = ["pump", "valve", "supply", "outdoor"].filter((id) => !found[id]);
+  const missing = required.filter((id) => !found[id]);
   const base = (id) => pointBase(found[id]);
   const thermostat = found.thermostat;
-  const names = missing.length ? null : {
+  const names = missing.length || !["pump", "outdoor"].every((id) => found[id]) ? null : {
     pump: same(`${base("pump")}_A`),
-    valve: same(`${base("valve")}_A`),
-    supply: same(`AI_${base("supply")}`),
+    ...(found.valve ? { valve: same(`${base("valve")}_A`) } : {}),
+    ...(found.supply ? { supply: same(`AI_${base("supply")}`) } : {}),
     outdoor: same(`AI_${base("outdoor")}`),
     outdoorAlarm: { plain: `ALM_ERR_AI_${base("outdoor")}`, active: `ALM_ERR_AI_${base("outdoor")}.Active` },
     thermostat: !thermostat ? same("FALSE")

@@ -81,7 +81,7 @@
     border-radius: 5px;
     resize: vertical;
     box-sizing: border-box;
-    font-family: 'IBM Plex Mono', Consolas, monospace;
+    font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 11px;
   }
 

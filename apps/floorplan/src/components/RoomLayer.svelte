@@ -3,19 +3,17 @@
 <script>
   import { polygonPath, formatMeters, rectPoints, samePoint, wouldCross, distance } from "@pathfinder/core/tools/polygon.js";
   import { shapePath, visibleEdgesPath, hiddenEdgesPath, hasHiddenEdges } from "@pathfinder/core/tools/path.js";
-  import { ROOM_STYLE, FLOOR_OPACITY, ROOM_OPACITY, isPolygonTool, roomLabelPoint, roomColors } from "../rooms.js";
-  import { furnitureTransform, furnitureHit } from "../furniture.js";
+  import { ROOM_STYLE, FLOOR_OPACITY, ROOM_OPACITY, isPolygonTool, roomColors } from "../rooms.js";
+  import { furnitureTransform, furnitureHit, detailTransform } from "../furniture.js";
   import FurnitureShape from "./FurnitureShape.svelte";
-  import { categoryLabel } from "../categories.js";
 
-  let { shapes, draft, cursor, zoom, selectedIds = [], interactive, style = ROOM_STYLE, selectedFurniture = [], labelsMovable = false } = $props();
+  let { shapes, draft, cursor, zoom, selectedIds = [], interactive, style = ROOM_STYLE, selectedFurniture = [] } = $props();
 
   const INVALID = "#DC2626";
   const HIGHLIGHT = "#F59E0B";
 
   let floors = $derived(shapes.filter((shape) => shape.kind === "floor"));
   let rooms = $derived(shapes.filter((shape) => shape.kind === "room"));
-  let labelled = $derived(rooms.filter((shape) => !shape.regulated && !shape.hideName));
   let furnished = $derived(rooms.filter((shape) => shape.furniture?.length));
   let selected = $derived(shapes.filter((shape) => selectedIds.includes(shape.id) && (shape.kind === "floor" || shape.kind === "room")));
   let px = $derived(1 / zoom);
@@ -64,11 +62,6 @@
     fill: rgba(147, 197, 253, 0.35);
   }
 
-  text.movable {
-    pointer-events: all;
-    cursor: move;
-  }
-
   text {
     paint-order: stroke;
     stroke: #ffffff;
@@ -110,7 +103,7 @@
       <g transform={furnitureTransform(item)} opacity={style.furnitureOpacity ?? 0.5}>
         <FurnitureShape {item}/>
         {#if furnitureHit(item)}
-          <path class="furniture-hit" d={furnitureHit(item)}
+          <path class="furniture-hit" d={furnitureHit(item)} transform={detailTransform(item)}
                 stroke={selected ? HIGHLIGHT : "none"} stroke-width="2" vector-effect="non-scaling-stroke"
                 pointer-events={interactive && !room.locked ? "all" : "none"}
                 data-shape-id={room.id} data-furniture-id={item.id} role="presentation"/>
@@ -138,18 +131,6 @@
   {#each selected as shape (shape.id)}
     <path d={shapePath(shape)} fill="none" stroke={HIGHLIGHT} stroke-width="3" opacity="0.9"
           stroke-linejoin="round" vector-effect="non-scaling-stroke" pointer-events="none"/>
-  {/each}
-
-  {#each labelled as shape (shape.id)}
-    {@const center = roomLabelPoint(shape, style)}
-    {@const size = shape.labelSize ?? style.labelSize}
-    {@const movable = labelsMovable && interactive && !shape.locked && selectedIds.includes(shape.id)}
-    <text class:movable x={center.x} data-shape-id={movable ? shape.id : undefined} data-room-label={movable ? "" : undefined} role="presentation" y={center.y + (shape.category ? -0.15 : 0.35) * size} text-anchor="middle" font-family={style.labelFont}
-          font-size={size} font-weight="600" fill={style.labelColor} stroke-width={size * 0.22}>{shape.name}</text>
-    {#if shape.category}
-      <text x={center.x} y={center.y + 0.9 * size} text-anchor="middle" font-family={style.labelFont}
-            font-size={size * 0.75} fill={roomColors(shape, style).stroke} stroke-width={size * 0.2}>{categoryLabel(shape.category)}</text>
-    {/if}
   {/each}
 
   {#if preview}

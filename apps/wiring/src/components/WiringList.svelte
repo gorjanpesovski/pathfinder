@@ -1116,7 +1116,7 @@
     padding: 0 10px;
     border: 1px solid #cbd5e1;
     border-radius: 6px;
-    background: #ffffff;
+    background: #f1f5f9;
     font-family: inherit;
     font-size: 12px;
     font-weight: 600;
@@ -1131,6 +1131,8 @@
   }
 
   button:disabled {
+    border-color: #e2e8f0;
+    background: #f8fafc;
     color: #cbd5e1;
     cursor: not-allowed;
   }
@@ -1151,6 +1153,7 @@
     height: 22px;
     padding: 0;
     border-color: transparent;
+    background: transparent;
     color: #94a3b8;
   }
 

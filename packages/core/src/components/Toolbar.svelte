@@ -5,7 +5,7 @@
 
   const PRIMARY = [
     { id: "select", label: "Select", key: "S", ready: true,
-      hint: "Click to select, Ctrl+click to add, drag on empty space to select an area. Drag to move. On a selected room or floor: drag a corner or an edge handle to reshape (Alt+drag an edge moves it freely), click a corner to round it, Alt+drag a corner to pull out curve handles. Double-click a room to rename it. Align and lock from the options bar." },
+      hint: "Click to select, Ctrl+click to add, drag on empty space to select an area. Drag to move, hold Ctrl while dragging to keep it in a straight line. On a selected room or floor: drag a corner or an edge handle to reshape (hold Alt while dragging an edge to move it freely), click a corner to round it, Ctrl+Alt+drag a corner to pull out curve handles. Double-click a room to rename it. Align and lock from the options bar." },
     { id: "pan", label: "Pan", key: "H", ready: true,
       hint: "Drag to move the view. Middle mouse or Space + drag also pans. The wheel zooms." },
     { id: "floor", label: "Floor outline", key: "F", ready: true, hidden: true, hint: "Click to place corners. Shift keeps edges straight. Enter or click the first corner to close. Backspace removes the last corner, Esc cancels." },

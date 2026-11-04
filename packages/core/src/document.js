@@ -1,5 +1,5 @@
 export const DOCUMENT_FORMAT = "pathfinder";
-export const DOCUMENT_VERSION = 2;
+export const DOCUMENT_VERSION = 5;
 const LEGACY_AUTOSAVE_KEY = "pathfinder.autosave";
 const LEGACY_BACKUP_KEY = "pathfinder.autosave.v1";
 
@@ -37,7 +37,8 @@ export function cleanVariables(variables){
 export function cleanIo(io){
   return {
     points: Array.isArray(io?.points) ? io.points : [],
-    others: Array.isArray(io?.others) ? io.others : []
+    others: Array.isArray(io?.others) ? io.others : [],
+    branches: Array.isArray(io?.branches) ? io.branches.filter((branch) => branch && (typeof branch.id === "string" || Number.isFinite(branch.id))) : []
   };
 }
 

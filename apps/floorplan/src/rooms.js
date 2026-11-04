@@ -5,6 +5,7 @@ import { doorsToSvg } from "./doors.js";
 import { svgElement, escapeXml } from "@pathfinder/core/export/atvise.js";
 import { furnitureToSvg, FURNITURE_STYLE } from "./furniture.js";
 import { wallsToSvg } from "./walls.js";
+import { roomIds } from "./exportIds.js";
 
 export const ROOM_TOOLS = ["floor", "room-rect", "room-poly"];
 export const POLYGON_TOOLS = ["floor", "room-poly"];
@@ -41,7 +42,10 @@ export const THERMOSTAT = {
   valueColor: "#8A96A3",
   statusColor: "#9AA5B1",
   placeholder: "--.-",
-  minScale: 0.35
+  minScale: 0.35,
+  leaderColor: "#414142",
+  leaderWidth: 2,
+  dotRadius: 5
 };
 
 export function roomColors(shape, style = ROOM_STYLE){
@@ -141,17 +145,42 @@ function thermostatCenter(room){
 }
 
 export function thermostatFit(room, style = ROOM_STYLE){
+  if (room.thermostatLeader) return 1;
   return thermostatScale(outlinePoints(room), thermostatCenter(room), style);
 }
 
+export function thermostatDot(room){
+  if (!room.thermostatLeader) return null;
+  const base = labelPoint(room);
+  return { x: base.x + room.thermostatLeader.dx, y: base.y + room.thermostatLeader.dy };
+}
+
+export function thermostatLeader(room, card){
+  const dot = thermostatDot(room);
+  if (!dot) return null;
+  const center = { x: card.x + card.width / 2, y: card.y + card.height / 2 };
+  const dx = dot.x - center.x;
+  const dy = dot.y - center.y;
+  const reach = Math.min(dx ? card.width / 2 / Math.abs(dx) : Infinity, dy ? card.height / 2 / Math.abs(dy) : Infinity);
+  if (reach >= 1) return { dot, end: null };
+  return { dot, end: { x: round(center.x + dx * reach), y: round(center.y + dy * reach) } };
+}
+
+export function thermostatInside(room, style = ROOM_STYLE, scale = 1, offset = room.thermostat){
+  const base = labelPoint(room);
+  const center = { x: base.x + (offset?.dx ?? 0), y: base.y + (offset?.dy ?? 0) };
+  const margin = style.roomWidth / 2 + 6;
+  return cardFits(outlinePoints(room), center, THERMOSTAT.width * scale + margin * 2, THERMOSTAT.height * scale + margin * 2);
+}
+
 export function thermostatGlobalScale(shapes, style = ROOM_STYLE){
-  const scales = shapes.filter((shape) => shape.kind === "room" && shape.regulated).map((room) => thermostatFit(room, style));
+  const scales = shapes.filter((shape) => shape.kind === "room" && shape.regulated && !(shape.thermostatScale > 0)).map((room) => thermostatFit(room, style));
   return scales.length ? Math.min(...scales) : 1;
 }
 
 export function thermostatRect(room, style = ROOM_STYLE, globalScale = null){
   const center = thermostatCenter(room);
-  const scale = globalScale ?? thermostatFit(room, style);
+  const scale = room.thermostatScale > 0 ? room.thermostatScale : globalScale ?? thermostatFit(room, style);
   const width = round(THERMOSTAT.width * scale);
   const height = round(THERMOSTAT.height * scale);
   return { x: round(center.x - width / 2), y: round(center.y - height / 2), width, height, scale };
@@ -189,7 +218,7 @@ function outline(shape, paint, id){
   return svgElement("polygon", { ...reference(shape), ...paint, id, points });
 }
 
-function roomLabel(shape, style){
+function roomLabel(shape, style, id = `room_${shape.id}`){
   const label = roomLabelPoint(shape, style);
   const size = shape.labelSize ?? style.labelSize;
   return svgElement("text", {
@@ -198,7 +227,7 @@ function roomLabel(shape, style){
     fill: LABEL_EXPORT_COLOR,
     "font-family": style.labelFont,
     "font-size": size,
-    id: `room_${shape.id}_label`,
+    id: `${id}_label`,
     "text-anchor": "middle",
     x: round(label.x),
     y: round(label.y + size * 0.35)
@@ -214,7 +243,16 @@ function stroked(shape, paint, id){
   ].filter(Boolean).join("\n");
 }
 
-function thermostatSvg(room, style, scale){
+function leaderSvg(room, style, scale, id = `room_${room.id}`){
+  const leader = thermostatLeader(room, thermostatRect(room, style, scale));
+  if (!leader) return [];
+  return [
+    leader.end ? svgElement("line", { fill: "none", id: `${id}_thermostat_leader`, stroke: THERMOSTAT.leaderColor, "stroke-linecap": "round", "stroke-width": THERMOSTAT.leaderWidth, x1: round(leader.dot.x), x2: leader.end.x, y1: round(leader.dot.y), y2: leader.end.y }) : null,
+    svgElement("circle", { cx: round(leader.dot.x), cy: round(leader.dot.y), fill: THERMOSTAT.leaderColor, id: `${id}_thermostat_dot`, r: THERMOSTAT.dotRadius })
+  ].filter(Boolean);
+}
+
+function thermostatSvg(room, style, scale, id = `room_${room.id}`){
   const card = thermostatRect(room, style, scale);
   const sx = card.width / INFO_DISPLAY.width;
   const sy = card.height / INFO_DISPLAY.height;
@@ -222,7 +260,7 @@ function thermostatSvg(room, style, scale){
     "atv:refpx": round(card.x + card.width / 2),
     "atv:refpy": round(card.y + card.height / 2),
     height: INFO_DISPLAY.height,
-    id: `room_${room.id}_thermostat`,
+    id: `${id}_thermostat`,
     transform: `matrix(${round(sx)},0,0,${round(sy)},${round(card.x)},${round(card.y)})`,
     width: INFO_DISPLAY.width,
     x: 0,
@@ -235,17 +273,23 @@ export function roomsToSvg(shapes, style = ROOM_STYLE, background = "#FFFFFF"){
   const floors = shapes.filter((shape) => shape.kind === "floor");
   const rooms = shapes.filter((shape) => shape.kind === "room");
   const scale = thermostatGlobalScale(shapes, style);
+  const ids = roomIds(rooms);
   return [
     ...floors.map((shape) => outline(shape, { fill: style.floorFill, stroke: "none" }, `floor_${shape.id}`)),
     ...rooms.map((shape) => {
       const colors = roomColors(shape, style);
-      return stroked(shape, { fill: colors.fill, stroke: colors.stroke, "stroke-linejoin": "miter", "stroke-width": style.roomWidth }, `room_${shape.id}`);
+      return stroked(shape, { fill: colors.fill, stroke: colors.stroke, "stroke-linejoin": "miter", "stroke-width": style.roomWidth }, ids.get(shape.id));
     }),
-    ...rooms.flatMap((shape) => furnitureToSvg(shape, { ...FURNITURE_STYLE, opacity: style.furnitureOpacity ?? FURNITURE_STYLE.opacity })),
+    ...rooms.flatMap((shape) => furnitureToSvg(shape, { ...FURNITURE_STYLE, opacity: style.furnitureOpacity ?? FURNITURE_STYLE.opacity }, ids.get(shape.id))),
     ...floors.map((shape) => stroked(shape, { fill: "none", stroke: style.floorStroke, "stroke-linejoin": "miter", "stroke-width": style.floorWidth }, `floor_${shape.id}_wall`)),
     ...wallsToSvg(shapes, style),
-    ...rooms.flatMap((shape) => doorsToSvg(shape, style, style.floorFill)),
-    ...rooms.filter((shape) => !shape.regulated && !shape.hideName).map((shape) => roomLabel(shape, style)),
-    ...rooms.filter((shape) => shape.regulated).map((shape) => thermostatSvg(shape, style, scale))
+    ...rooms.flatMap((shape) => doorsToSvg(shape, style, style.floorFill, ids.get(shape.id))),
+    ...rooms.filter((shape) => shape.regulated).flatMap((shape) => [...leaderSvg(shape, style, scale, ids.get(shape.id)), thermostatSvg(shape, style, scale, ids.get(shape.id))])
   ].join("\n");
+}
+
+export function roomLabelsToSvg(shapes, style = ROOM_STYLE){
+  const rooms = shapes.filter((shape) => shape.kind === "room");
+  const ids = roomIds(rooms);
+  return rooms.filter((shape) => !shape.regulated && !shape.hideName).map((shape) => roomLabel(shape, style, ids.get(shape.id))).join("\n");
 }

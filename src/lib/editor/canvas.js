@@ -106,7 +106,7 @@ export function createCanvas(ctx){
   }
 
   function typingInto(target){
-    return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+    return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable);
   }
 
   let fileNoticeTimer;

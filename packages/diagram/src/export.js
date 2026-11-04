@@ -3,6 +3,9 @@ import { svgElement, escapeXml } from "@pathfinder/core/export/atvise.js";
 import { HYDRONIC_ELEMENTS, HYDRONIC_STYLE } from "./elements.js";
 import { arrowPoints } from "./route.js";
 import { buildScene, positionalIds, showsIn } from "./scene.js";
+import { PANEL_SHADOW, panelRadius } from "./panel.js";
+import { flowScript } from "./flow.js";
+import { nodePath } from "./variables.js";
 
 const IN_OUT_VALUE = "SYSTEM.LIBRARY.ATVISE.OBJECTDISPLAYS.Advanced.in_out_value";
 const IN_OUT_NATIVE = { width: 100, height: 40 };
@@ -141,7 +144,29 @@ function device(item, style){
   }, argumentsOf(item.args));
 }
 
+function plainGeneric(item){
+  const turn = item.rotation ?? 0;
+  return [
+    `<g atv:refpx="${round(item.cx)}" atv:refpy="${round(item.cy)}" id="${item.id}"${turn ? ` transform="rotate(${round(turn)},${round(item.cx)},${round(item.cy)})"` : ""}>`,
+    svgElement("rect", { fill: "#FFFFFF", height: round(item.height), id: `${item.id}_box`, rx: 10, ry: 10, stroke: "#9CA9BF", "stroke-width": 1, width: round(item.width), x: round(item.cx - item.width / 2), y: round(item.cy - item.height / 2) }),
+    svgElement("text", { fill: "#475569", "font-family": "Roboto", "font-size": round(item.fontSize), id: `${item.id}_name`, "text-anchor": "middle", x: round(item.cx), y: round(item.cy + item.fontSize * 0.35) }, escapeXml(item.name ?? "")),
+    `</g>`
+  ].join("\n");
+}
+
+function panel(item){
+  const turn = item.rotation ?? 0;
+  const style = item.style;
+  const common = { fill: style.fill, id: item.id, stroke: style.stroke, "stroke-width": 1, style: style.shadow ? `filter: ${PANEL_SHADOW}` : undefined, transform: turn ? `rotate(${round(turn)},${round(item.cx)},${round(item.cy)})` : undefined };
+  if (style.shape === "ellipse") {
+    return svgElement("ellipse", { "atv:refpx": round(item.cx), "atv:refpy": round(item.cy), cx: round(item.cx), cy: round(item.cy), ...common, rx: round(item.width / 2), ry: round(item.height / 2) });
+  }
+  const radius = round(panelRadius(style, item.width, item.height));
+  return svgElement("rect", { "atv:refpx": round(item.cx), "atv:refpy": round(item.cy), ...common, height: round(item.height), rx: radius, ry: radius, width: round(item.width), x: round(item.cx - item.width / 2), y: round(item.cy - item.height / 2) });
+}
+
 function generic(item, style){
+  if (item.plain) return plainGeneric(item);
   const spec = HYDRONIC_ELEMENTS[item.type];
   const native = spec.native;
   const sx = item.width / native.boxWidth;
@@ -156,7 +181,7 @@ function generic(item, style){
     width: native.width,
     x: 0,
     y: 0,
-    "xlink:href": `${style.library}.${spec.atv}`
+    "xlink:href": spec.path
   }, argumentsOf({ ...item.args, font_size: round(item.fontSize / sy) }));
 }
 
@@ -202,6 +227,7 @@ const RENDER = {
   branch: branchHeader,
   device,
   generic,
+  panel,
   field: valueField,
   label: (item) => svgElement("text", {
     "atv:refpx": round(item.box.x + item.box.width / 2),
@@ -217,9 +243,14 @@ const RENDER = {
   }, escapeXml(item.text))
 };
 
+function exportItems(shapes, style, fit){
+  return scaleItems(positionalIds(buildScene(shapes, style), shapes), fit).filter((item) => showsIn(item, "atvise"));
+}
+
 export function hydronicToSvg(shapes, style = HYDRONIC_STYLE, fit = null){
-  return scaleItems(positionalIds(buildScene(shapes, style), shapes), fit)
-    .filter((item) => showsIn(item, "atvise"))
-    .map((item) => RENDER[item.kind](item, style))
-    .join("\n");
+  return exportItems(shapes, style, fit).map((item) => RENDER[item.kind](item, style)).join("\n");
+}
+
+export function hydronicFlowScript(shapes, style = HYDRONIC_STYLE, fit = null){
+  return flowScript(shapes, exportItems(shapes, style, fit), (name) => nodePath(style.nodePrefix, name));
 }

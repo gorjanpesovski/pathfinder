@@ -35,11 +35,14 @@ function icon(item, library, names){
     const refpx = round(item.x + item.boxWidth / 2);
     const refpy = round(item.y + item.boxHeight / 2);
     if (!name) {
-        const body = ICONS[item.sprite].body
+        const sprite = ICONS[item.sprite];
+        const fit = [item.width / sprite.width, item.height / sprite.height].map(round);
+        const scaled = fit[0] === 1 && fit[1] === 1 ? transform : `${transform} scale(${fit[0]},${fit[1]})`;
+        const body = sprite.body
             .replace(/\sid="/g, ` id="${item.id}__`)
             .replace(/url\(#/g, `url(#${item.id}__`)
             .replace(/href="#/g, `href="#${item.id}__`);
-        return `<g atv:refpx="${refpx}" atv:refpy="${refpy}" id="${escapeXml(item.id)}" transform="${transform}">${body}</g>`;
+        return `<g atv:refpx="${refpx}" atv:refpy="${refpy}" id="${escapeXml(item.id)}" transform="${scaled}">${body}</g>`;
     }
     return element("svg", {
         "atv:refpx": refpx,

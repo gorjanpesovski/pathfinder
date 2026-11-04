@@ -83,8 +83,7 @@ export function createClipboard(ctx){
 
   function handlePaste(event){
     if (ctx.ioVisible || ctx.wiringListVisible) return;
-    const target = event.target;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+    if (ctx.typingInto(event.target)) return;
     const text = event.clipboardData?.getData("text/plain");
     if (ctx.clipboardFurniture && text === ctx.CLIPBOARD_PREFIX + ctx.clipboardToken) {
       event.preventDefault();

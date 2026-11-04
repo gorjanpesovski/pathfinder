@@ -9,6 +9,8 @@
   import DeviceGraphic from "./DeviceGraphic.svelte";
   import GenericGraphic from "./GenericGraphic.svelte";
   import { buildScene } from "../scene.js";
+  import { textWidth } from "../label.js";
+  import { PANEL_SHADOW, panelRadius } from "../panel.js";
 
   let {
     shapes,
@@ -33,6 +35,8 @@
     branchEditing = false,
     linking = null,
     focus = null,
+    selectedLabels = [],
+    flowLit = [],
     style = HYDRONIC_STYLE
   } = $props();
 
@@ -51,7 +55,8 @@
   let editPath = $derived(editing ? editablePath(routes.get(editing.id)) : []);
   let byId = $derived(new Map(shapes.map((shape) => [shape.id, shape])));
   let bars = $derived(equipment.filter((element) => HYDRONIC_ELEMENTS[element.type].bar));
-  let others = $derived(equipment.filter((element) => !HYDRONIC_ELEMENTS[element.type].bar));
+  let panels = $derived(equipment.filter((element) => HYDRONIC_ELEMENTS[element.type].panel));
+  let others = $derived(equipment.filter((element) => !HYDRONIC_ELEMENTS[element.type].bar && !HYDRONIC_ELEMENTS[element.type].panel));
 
   function hitArea(element){
     return { x: element.x, y: element.y, width: element.width, height: element.height };
@@ -85,14 +90,18 @@
   const FOCUS = "#2563EB";
 
   let focusNames = $derived(focus?.names ? new Set(focus.names) : null);
+  function linkedNames(item){
+    return [item.variable, ...(item.variables ?? [])].filter(Boolean);
+  }
+
   let focusHits = $derived.by(() => {
     if (!focus) return [];
-    return scene.filter((item) => item.variable && ((focusNames && focusNames.has(item.variable)) || item.variable === focus.hover));
+    return scene.filter((item) => linkedNames(item).some((name) => (focusNames && focusNames.has(name)) || name === focus.hover));
   });
   let focusKeep = $derived.by(() => {
     const keep = new Set();
     for (const item of focusHits) {
-      if (focusNames && !focusNames.has(item.variable)) continue;
+      if (focusNames && !linkedNames(item).some((name) => focusNames.has(name))) continue;
       keep.add(item.id);
       keep.add(`${item.id}_label`);
       if (item.id.endsWith("_value")) keep.add(item.id.slice(0, -"_value".length));
@@ -116,11 +125,21 @@
   }
 
   let linkFields = $derived(linking ? scene.filter((item) => item.kind === "field" && item.link) : []);
-  let linkElements = $derived(linking ? equipment.filter((element) => !HYDRONIC_ELEMENTS[element.type].device && !HYDRONIC_ELEMENTS[element.type].electric) : []);
+  let linkElements = $derived(linking ? equipment.filter((element) => !HYDRONIC_ELEMENTS[element.type].device && !HYDRONIC_ELEMENTS[element.type].electric && !HYDRONIC_ELEMENTS[element.type].panel) : []);
 
   function hovered(shapeId, fittingId, key){
     const hover = linking?.hover;
     return !!hover && hover.shapeId === shapeId && (hover.fittingId ?? null) === (fittingId ?? null) && hover.key === key;
+  }
+
+  function labelPicked(kind, shapeId, fittingId){
+    return selectedLabels.some((entry) => entry.kind === kind && entry.shapeId === shapeId && (entry.fittingId ?? null) === (fittingId ?? null));
+  }
+
+  function captionBox(item){
+    const width = textWidth(item.text, item.size);
+    const x = item.anchor === "start" ? item.x : item.anchor === "end" ? item.x - width : item.x - width / 2;
+    return { x, y: item.box?.y ?? item.y - item.size, width, height: item.box?.height ?? item.size * 1.2 };
   }
 
   function duration(length){
@@ -289,6 +308,16 @@
     <BranchGraphic parts={item.parts}/>
   {:else if item.kind === "device"}
     <DeviceGraphic {item}/>
+  {:else if item.kind === "panel"}
+    <g transform={item.rotation ? `rotate(${item.rotation} ${item.cx} ${item.cy})` : undefined} style={item.style.shadow ? `filter: ${PANEL_SHADOW}` : undefined}>
+      {#if item.style.shape === "ellipse"}
+        <ellipse cx={item.cx} cy={item.cy} rx={item.width / 2} ry={item.height / 2} fill={item.style.fill} stroke={item.style.stroke} stroke-width="1"/>
+      {:else}
+        {@const radius = panelRadius(item.style, item.width, item.height)}
+        <rect x={item.cx - item.width / 2} y={item.cy - item.height / 2} width={item.width} height={item.height} rx={radius} ry={radius}
+              fill={item.style.fill} stroke={item.style.stroke} stroke-width="1"/>
+      {/if}
+    </g>
   {:else if item.kind === "generic"}
     <GenericGraphic {item}/>
   {:else if item.kind === "electric"}
@@ -323,6 +352,11 @@
     ? renaming === item.ref.elementId
     : renamingFitting?.pipeId === item.ref.pipeId && renamingFitting?.fittingId === item.ref.fittingId}
   {@const active = interactive && !owner?.locked && !renamed}
+  {#if active && labelPicked("name", owner?.id, item.ref.fittingId)}
+    {@const box = captionBox(item)}
+    <rect x={box.x - 3 * px} y={box.y - 2 * px} width={box.width + 6 * px} height={box.height + 4 * px} rx={3 * px}
+          fill="none" stroke={HIGHLIGHT} stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>
+  {/if}
   <text class="label" class:hit={active} x={item.x} y={item.y} text-anchor={item.anchor} font-family={FONT} font-size={item.size}
         fill={item.color} visibility={renamed ? "hidden" : "visible"} pointer-events={active ? "all" : "none"}
         data-shape-id={owner?.id} data-fitting-id={item.ref.fittingId} data-element-label={item.ref.fittingId === undefined ? "" : undefined}
@@ -344,7 +378,7 @@
     <g pointer-events="none">
       {#each focusHits as item (item.id)}
         {@const box = focusBox(item)}
-        {@const strong = item.variable === focus.hover}
+        {@const strong = linkedNames(item).includes(focus.hover)}
         {@const pad = (item.kind === "field" ? 3 : 5) * px}
         <rect class="focus-mark" class:strong x={box.x - pad} y={box.y - pad} width={box.width + pad * 2} height={box.height + pad * 2} rx={4 * px}
               transform={box.rotation ? `rotate(${box.rotation} ${box.cx} ${box.cy})` : undefined}
@@ -353,6 +387,15 @@
       {/each}
     </g>
   {/if}
+
+  {#each panels as element (element.id)}
+    {@render elementHit(element)}
+  {/each}
+
+  {#each pipes.filter((pipe) => flowLit.includes(pipe.id)) as pipe (pipe.id)}
+    <path d={routePath(drawn.get(pipe.id))} fill="none" stroke="#16A34A" stroke-width="3" stroke-dasharray="8 5" stroke-linejoin="round"
+          vector-effect="non-scaling-stroke" pointer-events="none"/>
+  {/each}
 
   {#each pipes as pipe (pipe.id)}
     {@const d = routePath(drawn.get(pipe.id))}
@@ -392,8 +435,9 @@
   {#each [...readouts] as [fittingId, box] (fittingId)}
     {@const pipe = byId.get(box.pipeId)}
     {@const active = (selectedFitting?.pipeId === box.pipeId && selectedFitting?.fittingId === fittingId) || selectedFittings.some((entry) => entry.pipeId === box.pipeId && entry.fittingId === fittingId)}
+    {@const picked = labelPicked("readout", box.pipeId, fittingId)}
     <rect class="readout-hit" x={box.x - 3} y={box.y - 3} width={box.width + 6} height={box.height + 6} rx="3"
-          fill="transparent" stroke={active ? HIGHLIGHT : "none"} stroke-width="1.5" stroke-dasharray="4 3"
+          fill="transparent" stroke={active || picked ? HIGHLIGHT : "none"} stroke-width={picked ? 2 : 1.5} stroke-dasharray={picked ? undefined : "4 3"}
           vector-effect="non-scaling-stroke" pointer-events={interactive && !pipe?.locked ? "all" : "none"}
           data-shape-id={box.pipeId} data-readout-id={fittingId} role="presentation"/>
   {/each}
@@ -516,7 +560,21 @@
 
   {#if linking}
     <g class="link-targets">
-      {#each linkElements as element (element.id)}
+      {#each linkElements.filter((element) => HYDRONIC_ELEMENTS[element.type].addresses) as element (element.id)}
+        {@const addresses = HYDRONIC_ELEMENTS[element.type].addresses}
+        {#each addresses as address, index (address.id)}
+          {@const on = hovered(element.id, null, `address:${address.id}`)}
+          {@const linked = !!element.addressVariables?.[address.id]}
+          {@const width = element.width / addresses.length}
+          <rect class="link-target" x={element.x + index * width + 2 * px} y={element.y - 3 * px} width={width - 4 * px} height={element.height + 6 * px} rx={3 * px}
+                fill={on ? "rgba(37, 99, 235, 0.16)" : "rgba(255, 255, 255, 0.01)"} stroke={linked ? LINKED : PORT} stroke-width={on ? 2.5 : 1.5}
+                stroke-dasharray={linked ? undefined : "5 4"} vector-effect="non-scaling-stroke" pointer-events="all"
+                data-link-shape={element.id} data-link-key="address:{address.id}" role="presentation"/>
+          <text x={element.x + (index + 0.5) * width} y={element.y + element.height / 2} text-anchor="middle" dominant-baseline="central"
+                font-family={FONT} font-size={14 * px} font-weight="600" fill={linked ? LINKED : PORT} pointer-events="none">{address.label}</text>
+        {/each}
+      {/each}
+      {#each linkElements.filter((element) => !HYDRONIC_ELEMENTS[element.type].addresses) as element (element.id)}
         {@const on = hovered(element.id, null, "self")}
         <rect class="link-target" x={element.x - 3 * px} y={element.y - 3 * px} width={element.width + 6 * px} height={element.height + 6 * px} rx={3 * px}
               fill={on ? "rgba(37, 99, 235, 0.16)" : "transparent"} stroke={element.variable ? LINKED : PORT} stroke-width={on ? 2.5 : 1.5}

@@ -1,6 +1,7 @@
 import { pointInPolygon } from "@pathfinder/core/tools/polygon.js";
 import { outlinePoints } from "@pathfinder/core/tools/path.js";
 import { svgElement } from "@pathfinder/core/export/atvise.js";
+import { counter, snake } from "./exportIds.js";
 
 export const FURNITURE = {
   desk: { label: "Desk", width: 160, depth: 80, wall: true },
@@ -73,9 +74,19 @@ function chairParts(cx, cy, rotation, w = 56, h = 56){
   ];
 }
 
+export function furnitureScale(item){
+  return item.scale > 0 ? item.scale : 1;
+}
+
+export function detailTransform(item){
+  const scale = furnitureScale(item);
+  return scale === 1 ? undefined : `scale(${scale})`;
+}
+
 export function furnitureParts(item){
-  const w = item.width;
-  const h = item.height;
+  const scale = furnitureScale(item);
+  const w = item.width / scale;
+  const h = item.height / scale;
   const x = -w / 2;
   const y = -h / 2;
 
@@ -349,9 +360,11 @@ export function furnitureFits(room, item){
   return furnitureCorners(inset).every((corner) => pointInPolygon(corner, outline));
 }
 
-export function newFurniture(type, cx, cy, rotation = 0){
+export function newFurniture(type, cx, cy, rotation = 0, scale = 1){
   const spec = FURNITURE[type];
-  return { type, cx, cy, width: spec.width, height: spec.depth, rotation };
+  const item = { type, cx, cy, width: round(spec.width * scale), height: round(spec.depth * scale), rotation };
+  if (scale !== 1) item.scale = scale;
+  return item;
 }
 
 export function partFill(part, style = FURNITURE_STYLE){
@@ -360,19 +373,22 @@ export function partFill(part, style = FURNITURE_STYLE){
   return part.fill === "leaf" ? style.leaf : style.fill;
 }
 
-export function furnitureToSvg(room, style = FURNITURE_STYLE){
+export function furnitureToSvg(room, style = FURNITURE_STYLE, roomId = `room_${room.id}`){
+  const next = counter();
   return (room.furniture ?? []).map((item) => {
-    const id = `room_${room.id}_${item.type}_${item.id}`;
+    const id = next(`${roomId}_${snake(item.type)}`);
+    const scale = furnitureScale(item);
     const parts = furnitureParts(item).map((part, index) => svgElement(part.tag, {
       ...Object.fromEntries(Object.entries(part.attrs).map(([key, value]) => [key, typeof value === "number" ? round(value) : value])),
       fill: partFill(part, style),
       id: `${id}_${index + 1}`,
       stroke: style.stroke,
-      "stroke-width": style.width
+      "stroke-width": round(style.width / scale)
     }));
+    const body = scale === 1 ? parts : [`<g id="${id}_detail" transform="scale(${scale})">`, ...parts, `</g>`];
     return [
       `<g atv:refpx="${round(item.cx)}" atv:refpy="${round(item.cy)}" id="${id}" opacity="${style.opacity}" transform="${furnitureTransform(item)}">`,
-      ...parts,
+      ...body,
       `</g>`
     ].join("\n");
   });

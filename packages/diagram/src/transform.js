@@ -93,11 +93,15 @@ function pointShape(original, t){
     const v = t.vector({ x: original.thermostat.dx, y: original.thermostat.dy });
     return { dx: v.x, dy: v.y };
   })();
+  if (original.thermostatLeader) patch.thermostatLeader = (() => {
+    const v = t.vector({ x: original.thermostatLeader.dx, y: original.thermostatLeader.dy });
+    return { dx: v.x, dy: v.y };
+  })();
   if (original.doors && t.kind === "scale") {
     const factor = uniform(t);
     patch.doors = original.doors.map((door) => ({
       ...door,
-      width: Math.max(50, Math.round(door.width * factor)),
+      width: Math.max(t.minDoor ?? 50, Math.round(door.width * factor)),
       hinge: mirrored(t) ? (door.hinge === "left" ? "right" : "left") : door.hinge
     }));
   }
@@ -167,8 +171,27 @@ function elementShape(original, t){
   return { ...patch, width, height, x: round2(center.x - width / 2), y: round2(center.y - height / 2) };
 }
 
+function imageShape(original, t){
+  const center = t.point({ x: original.x + original.width / 2, y: original.y + original.height / 2 });
+  const rotation = original.rotation ?? 0;
+  let { width, height } = original;
+  const patch = {};
+  if (t.kind === "rotate") patch.rotation = round2(normalize(rotation + t.degrees));
+  else {
+    const turned = Math.abs(Math.sin(rotation * Math.PI / 180)) > 0.5;
+    width = Math.max(4, round2(width * Math.abs(turned ? t.sy : t.sx)));
+    height = Math.max(4, round2(height * Math.abs(turned ? t.sx : t.sy)));
+    if (t.sx < 0 || t.sy < 0) {
+      patch.mirror = { x: !!original.mirror?.x !== t.sx < 0, y: !!original.mirror?.y !== t.sy < 0 };
+      if ((t.sx < 0) !== (t.sy < 0)) patch.rotation = normalize(-rotation);
+    }
+  }
+  return { ...patch, width, height, x: round2(center.x - width / 2), y: round2(center.y - height / 2) };
+}
+
 export function transformShape(original, t){
   if (original.kind === "equipment") return elementShape(original, t);
+  if (original.kind === "image") return imageShape(original, t);
   if (original.points) return pointShape(original, t);
   if (Number.isFinite(original.x) && Number.isFinite(original.width)) return boxShape(original, t);
   return {};

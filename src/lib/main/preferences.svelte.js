@@ -19,8 +19,7 @@ export const PREFERENCE_DEFAULTS = {
   nodePrefix: "",
   pgdPrefix: PGD_TAGS.prefix,
   pgdFloat: PGD_TAGS.float,
-  toolHints: true,
-  viewsOnHover: true
+  toolHints: true
 };
 
 function clean(saved){
@@ -40,7 +39,7 @@ function load(){
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
     if (saved) return clean(saved);
-    return clean({ toolHints: loadFlag("pathfinder.showToolHints", true), viewsOnHover: loadFlag("pathfinder.viewBarOnHover", true) });
+    return clean({ toolHints: loadFlag("pathfinder.showToolHints", true) });
   } catch {
     return clean(null);
   }

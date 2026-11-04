@@ -1,5 +1,6 @@
-export const ATVISE_SCRIPT = `<script atv:desc="" atv:name="" type="text/ecmascript"><![CDATA[
-]]></script>`;
+export function atviseScript(code = ""){
+  return `<script atv:desc="" atv:name="" type="text/ecmascript"><![CDATA[${code ? `${code}\n` : "\n"}]]></script>`;
+}
 
 const NAMESPACES = [
   `xmlns="http://www.w3.org/2000/svg"`,
@@ -41,7 +42,7 @@ function indent(body){
     .join("\n");
 }
 
-export function atviseDocument(width, height, body){
+export function atviseDocument(width, height, body, script = ""){
   const content = indent(body);
   return `<?xml version='1.0' encoding='UTF-8' standalone='no'?>
 <svg height="${height}" version="1.2" width="${width}" ${NAMESPACES}>
@@ -50,6 +51,6 @@ export function atviseDocument(width, height, body){
   <atv:gridconfig enabled="false" gridstyle="lines" height="20" width="20"/>
   <atv:snapconfig enabled="false" height="10" width="10"/>
  </metadata>
-${content ? `${content}\n` : ""} ${ATVISE_SCRIPT}
+${content ? `${content}\n` : ""} ${atviseScript(script)}
 </svg>`;
 }

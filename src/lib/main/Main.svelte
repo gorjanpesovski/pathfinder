@@ -111,41 +111,42 @@
   <div class="main">
     <header>
       <a class="brand" href="{base}/">
-        <img src="{base}/logo.svg" alt="">
+        <img class="logo" src="{base}/logo.svg" alt="">
         <span class="brand-text">
           <span class="brand-name">Pathfinder</span>
           <span class="brand-tagline">atvise Engineering Tools {__APP_VERSION__}</span>
         </span>
       </a>
       <button type="button" class="preferences" onclick={() => preferencesOpen = true}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 2.6h3.4l.5 2.6c.6.2 1.2.6 1.7 1l2.5-.9 1.7 2.9-2 1.7c.1.6.1 1.3 0 1.9l2 1.7-1.7 2.9-2.5-.9c-.5.4-1.1.8-1.7 1l-.5 2.6h-3.4l-.5-2.6c-.6-.2-1.2-.6-1.7-1l-2.5.9-1.7-2.9 2-1.7c-.1-.6-.1-1.3 0-1.9l-2-1.7 1.7-2.9 2.5.9c.5-.4 1.1-.8 1.7-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         Preferences
       </button>
     </header>
 
-    <section class="tools" aria-label="Apps">
-      {#each SUITE as tool, index (tool.id)}
-        {#if tool.soon}
-          <div class="tool soon" style="--delay: {index * 0.04}s">
-            <img class="tool-icon" src={tool.icon} alt="">
-            <span class="tool-text">
-              <span class="tool-name">{tool.name}</span>
-              <span class="tool-tagline">{tool.tagline}</span>
-            </span>
-            <span class="badge">Coming soon</span>
-          </div>
-        {:else}
-          <a class="tool" href="{base}/{tool.route}" style="--delay: {index * 0.04}s">
-            <img class="tool-icon" src={tool.icon} alt="">
-            <span class="tool-text">
-              <span class="tool-name">{tool.name}</span>
-              <span class="tool-tagline">{tool.tagline}</span>
-            </span>
-            {#if versions[tool.id]}<span class="version">{versions[tool.id]}</span>{/if}
-          </a>
-        {/if}
-      {/each}
-    </section>
+    <main class="content">
+      <section class="tools" aria-label="Apps">
+        {#each SUITE as tool, index (tool.id)}
+          {#if tool.soon}
+            <div class="tool soon" style="--delay: {index * 0.05}s">
+              <img class="tool-icon" src={tool.icon} alt="">
+              <span class="tool-text">
+                <span class="tool-name">{tool.name}</span>
+                <span class="tool-tagline">{tool.tagline}</span>
+              </span>
+              <span class="badge">Coming soon</span>
+            </div>
+          {:else}
+            <a class="tool" href="{base}/{tool.route}" style="--delay: {index * 0.05}s">
+              <img class="tool-icon" src={tool.icon} alt="">
+              <span class="tool-text">
+                <span class="tool-name">{tool.name}</span>
+                <span class="tool-tagline">{tool.tagline}</span>
+              </span>
+              {#if versions[tool.id]}<span class="version">{versions[tool.id]}</span>{/if}
+            </a>
+          {/if}
+        {/each}
+      </section>
 
     <section class="recent" aria-label="Recent files">
       <div class="recent-head">
@@ -172,6 +173,7 @@
       {/if}
       {#if notice}<p class="notice" role="status">{notice}</p>{/if}
     </section>
+    </main>
   </div>
 {/if}
 
@@ -185,7 +187,7 @@
     position: fixed;
     inset: 0;
     overflow: auto;
-    padding: 24px 32px 48px;
+    padding: 24px;
     background: #f1f5f9;
     font-family: 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     color: #0f172a;
@@ -195,28 +197,36 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    max-width: 1100px;
-    margin: 0 auto;
+    max-width: 1800px;
+    margin: 0 auto 20px;
+    animation: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .preferences {
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 32px;
-    padding: 0 12px;
+    padding: 8px 14px;
     border: 1px solid #e2e8f0;
-    border-radius: 6px;
+    border-radius: 8px;
     background: #ffffff;
     font-family: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    color: #334155;
+    font-size: 13px;
+    font-weight: 500;
+    color: #1e293b;
     cursor: pointer;
+    transition: border-color 0.15s, box-shadow 0.15s;
   }
 
   .preferences:hover {
-    background: #f8fafc;
+    border-color: #93c5fd;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  }
+
+  .preferences:focus-visible {
+    outline: none;
+    border-color: #93c5fd;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
   }
 
   .preferences svg {
@@ -227,14 +237,13 @@
   .brand {
     display: flex;
     align-items: center;
-    gap: 10px;
-    color: inherit;
+    color: #1e293b;
     text-decoration: none;
   }
 
-  .brand img {
-    width: 36px;
-    height: 36px;
+  .logo {
+    height: 44px;
+    margin-right: 10px;
   }
 
   .brand-text {
@@ -243,29 +252,41 @@
   }
 
   .brand-name {
-    font-size: 18px;
+    font-family: Sora, 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
+    font-size: 20px;
     font-weight: 600;
-    color: #1e293b;
+    letter-spacing: -0.02em;
   }
 
   .brand-tagline {
-    font-size: 11px;
+    font-size: 12px;
+    font-weight: 500;
     color: #475569;
+  }
+
+  .content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    max-width: 1800px;
+    min-height: calc(100dvh - 118px);
+    margin: 0 auto;
   }
 
   .tools {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 20px;
-    max-width: 1100px;
-    margin: 72px auto 0;
+    grid-template-columns: repeat(3, 340px);
+    gap: 20px 24px;
+    padding: 8px 0 24px;
   }
 
   .tool {
     position: relative;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 16px;
+    box-sizing: border-box;
     padding: 22px;
     border: 1px solid #e2e8f0;
     border-radius: 8px;
@@ -273,15 +294,14 @@
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
     color: inherit;
     text-decoration: none;
-    animation: rise 0.32s ease-out both;
-    animation-delay: var(--delay);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    animation: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) var(--delay) both;
+    transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.15s;
   }
 
   a.tool:hover {
     border-color: #93c5fd;
-    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
-    transform: translateY(-1px);
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12);
+    transform: translateY(-2px);
   }
 
   a.tool:focus-visible {
@@ -302,8 +322,8 @@
 
   .tool-text {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    gap: 2px;
     min-width: 0;
   }
 
@@ -314,7 +334,9 @@
   }
 
   .tool-tagline {
+    margin-top: 2px;
     font-size: 12px;
+    font-weight: 500;
     color: #475569;
   }
 
@@ -336,8 +358,10 @@
   }
 
   .recent {
-    max-width: 1100px;
-    margin: 48px auto 0;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 1068px;
+    margin: 24px auto 0;
   }
 
   .recent-head {
@@ -349,9 +373,10 @@
 
   h2 {
     margin: 0;
+    font-family: Sora, 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
     font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     color: #64748b;
   }
@@ -466,14 +491,31 @@
   @keyframes rise {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      transform: translateY(14px);
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
+    header,
     .tool {
       animation: none;
       transition: none;
+    }
+
+    a.tool:hover {
+      transform: none;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .content {
+      align-items: stretch;
+      justify-content: flex-start;
+      min-height: 0;
+    }
+
+    .tools {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

@@ -1,15 +1,15 @@
 <?xml version='1.0' encoding='UTF-8' standalone='no'?>
-<svg height="100" version="1.2" width="60" xmlns="http://www.w3.org/2000/svg" xmlns:atv="http://webmi.atvise.com/2007/svgext" xmlns:xlink="http://www.w3.org/1999/xlink">
+<svg height="83.333" version="1.2" width="50" xmlns="http://www.w3.org/2000/svg" xmlns:atv="http://webmi.atvise.com/2007/svgext" xmlns:xlink="http://www.w3.org/1999/xlink">
  <metadata>
   <atv:parameter behavior="optional" name="base" valuetype="address"/>
   <atv:gridconfig enabled="true" gridstyle="lines" height="20" width="20"/>
   <atv:snapconfig enabled="false" height="20" width="20"/>
  </metadata>
- <polygon fill="#ffffff" id="left" points="4,34 30,50 4,66" stroke="#1E293B" stroke-linejoin="round" stroke-width="3.5"/>
- <polygon fill="#ffffff" id="right" points="56,34 30,50 56,66" stroke="#1E293B" stroke-linejoin="round" stroke-width="3.5"/>
- <polygon fill="#ffffff" id="bottom" points="30,50 16,78 44,78" stroke="#1E293B" stroke-linejoin="round" stroke-width="3.5"/>
- <line id="stem" stroke="#1E293B" stroke-width="3.5" x1="30" x2="30" y1="43" y2="33"/>
- <circle cx="30" cy="50" fill="#ffffff" id="hub" r="7" stroke="#1E293B" stroke-width="3.5"/>
- <circle cx="30" cy="19" fill="#ffffff" id="actuator" r="14" stroke="#1E293B" stroke-width="3.5"/>
- <polyline fill="none" id="letter_m" points="23.5,26 23.5,12.5 30,21 36.5,12.5 36.5,26" stroke="#1E293B" stroke-linejoin="round" stroke-width="3"/>
+ <polygon fill="#ffffff" id="bottom" points="25,41.667 13.333,65 36.667,65" stroke="#1E293B" stroke-linejoin="round" stroke-width="3"/>
+ <polygon fill="#ffffff" id="left" points="3.333,28.333 25,41.667 3.333,55" stroke="#1E293B" stroke-linejoin="round" stroke-width="3"/>
+ <polygon fill="#ffffff" id="right" points="46.667,28.333 25,41.667 46.667,55" stroke="#1E293B" stroke-linejoin="round" stroke-width="3"/>
+ <line id="stem" stroke="#1E293B" stroke-width="3" x1="25" x2="25" y1="35.833" y2="27.5"/>
+ <circle cx="25" cy="41.667" fill="#ffffff" id="hub" r="5.833" stroke="#1E293B" stroke-width="3"/>
+ <circle cx="25" cy="15.833" fill="#ffffff" id="actuator" r="11.667" stroke="#1E293B" stroke-width="3"/>
+ <polyline fill="none" id="letter_m" points="19.583,21.667 19.583,10.417 25,17.5 30.417,10.417 30.417,21.667" stroke="#1E293B" stroke-linejoin="round" stroke-width="2"/>
 </svg>

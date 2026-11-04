@@ -85,6 +85,7 @@ export const CONTROLLERS = {
             "sup-humidifier": (el) => ({ output: el.signalType === "continious" ? ".Status_Humidifier_Modulating" : ".Status_Humidifier", status: ".Status_Humidifier", alarm: ".ALM_Humidifier" }),
             "sup-preheat-hot-water-coils": { position: ".Status_Valve_Preheat_Modulating", temperature: ".Status_Temperature_Coil_Preheat_Water", alarm: ".ALM_Coil_Preheat_Water_Temperature", pump: ".Status_Pump_Preheat_1", pumpFault: ".ALM_Pump_Preheat_1_Overload" },
             "sup-reheat-hot-water-coils": { position: ".Status_Valve_Reheat_Modulating", temperature: ".Status_Temperature_Coil_Reheat_Water", alarm: ".ALM_Coil_Reheat_Water_Temperature", pump: ".Status_Pump_Reheat_1", pumpFault: ".ALM_Pump_Reheat_1_Overload" },
+            "sup-heat-cool-coils": { position: ".Status_Valve_Cooling_Modulating", temperature: ".Status_Temperature_Coil_Cooling_Water", alarm: ".ALM_Coil_Cool_Heat_Water_Temperature", pump: ".Status_Pump_Cooling_1", pumpFault: ".ALM_Pump_Cooling_1_Overload", mode: ".Status_Coil_Common_Mode_Heat_Cool" },
             "sup-cold-water-coils": { position: ".Status_Valve_Cooling_Modulating", temperature: ".Status_Temperature_Coil_Cooling_Water", alarm: ".ALM_Coil_Cooling_Water_Temperature", pump: ".Status_Pump_Cooling_1", pumpFault: ".ALM_Pump_Cooling_1_Overload" },
             "sup-preheat-electric-heater": { power: ".Status_Heater_Preheat_Modulating", alarm: ".ALM_Heater_Preheat" },
             "sup-reheat-electric-heater": { power: ".Status_Heater_Reheat_Modulating", alarm: ".ALM_Heater_Reheat" },
