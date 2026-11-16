@@ -29,18 +29,20 @@ export const ROOM_STYLE = {
 };
 
 const LABEL_EXPORT_COLOR = "#1E293B";
-export const INFO_DISPLAY = { path: "SYSTEM.LIBRARY.PROJECT.OBJECTDISPLAYS.6.%20Ikone.Info_Display", width: 160, height: 130 };
+export const INFO_DISPLAY = { path: "ObjectTypes.PROJECT.Prostorska_Regulacija_GB_KNX.00_Info_Display", width: 215, height: 184 };
 
 export const THERMOSTAT = {
-  width: 160,
-  height: 130,
-  radius: 8,
-  fill: "#E8ECEF",
-  border: "#D5DBE1",
+  width: 215,
+  height: 184,
+  card: { x: 10.411, y: 10.214, width: 194.178, height: 163.572 },
+  text: { name: { y: 50.869, size: 24 }, value: { y: 107.5, size: 44 }, status: { y: 150.131, size: 24 } },
+  radius: 10,
+  fill: "#ECEFF1",
+  border: "#CFD8DC",
   shadow: "#0F172A",
-  nameColor: "#7B8794",
-  valueColor: "#8A96A3",
-  statusColor: "#9AA5B1",
+  nameColor: "#78909C",
+  valueColor: "#90A4AE",
+  statusColor: "#90A4AE",
   placeholder: "--.-",
   minScale: 0.35,
   leaderColor: "#414142",
@@ -114,6 +116,17 @@ export function labelPoint(shape){
   return innerPoint(outlinePoints(shape));
 }
 
+export function roomLabelLines(shape, style = ROOM_STYLE, withCategory = true){
+  const size = shape.labelSize ?? style.labelSize;
+  const lines = [
+    shape.name ? { kind: "name", text: shape.name, size } : null,
+    shape.subtitle ? { kind: "subtitle", text: shape.subtitle, size: size * 0.75 } : null,
+    withCategory && shape.category ? { kind: "category", text: categoryLabel(shape.category), size: size * 0.75 } : null
+  ].filter(Boolean);
+  const top = size * 0.35 - (lines.length - 1) * size * 0.525;
+  return lines.map((line, index) => ({ ...line, dy: top + index * size * 1.05 }));
+}
+
 export function roomLabelPoint(shape, style = ROOM_STYLE){
   const base = labelPoint(shape);
   const offset = shape.labelOffset ?? { dx: 0, dy: 0 };
@@ -155,9 +168,16 @@ export function thermostatDot(room){
   return { x: base.x + room.thermostatLeader.dx, y: base.y + room.thermostatLeader.dy };
 }
 
-export function thermostatLeader(room, card){
+export function thermostatCard(box){
+  const k = box.width / THERMOSTAT.width;
+  const { x, y, width, height } = THERMOSTAT.card;
+  return { x: round(box.x + x * k), y: round(box.y + y * k), width: round(width * k), height: round(height * k), radius: round(THERMOSTAT.radius * k), scale: box.scale };
+}
+
+export function thermostatLeader(room, box){
   const dot = thermostatDot(room);
   if (!dot) return null;
+  const card = thermostatCard(box);
   const center = { x: card.x + card.width / 2, y: card.y + card.height / 2 };
   const dx = dot.x - center.x;
   const dy = dot.y - center.y;
@@ -186,14 +206,11 @@ export function thermostatRect(room, style = ROOM_STYLE, globalScale = null){
   return { x: round(center.x - width / 2), y: round(center.y - height / 2), width, height, scale };
 }
 
-export function thermostatText(card){
-  const center = card.x + card.width / 2;
-  const scale = card.width / THERMOSTAT.width;
-  return {
-    name: { x: center, y: round(card.y + 34 * scale), size: round(19 * scale) },
-    value: { x: center, y: round(card.y + 82 * scale), size: round(36 * scale) },
-    status: { x: center, y: round(card.y + 112 * scale), size: round(15 * scale) }
-  };
+export function thermostatText(box){
+  const center = box.x + box.width / 2;
+  const scale = box.width / THERMOSTAT.width;
+  const line = (entry) => ({ x: center, y: round(box.y + entry.y * scale), size: round(entry.size * scale * 100) / 100 });
+  return { name: line(THERMOSTAT.text.name), value: line(THERMOSTAT.text.value), status: line(THERMOSTAT.text.status) };
 }
 
 export function layered(shapes){
@@ -220,18 +237,19 @@ function outline(shape, paint, id){
 
 function roomLabel(shape, style, id = `room_${shape.id}`){
   const label = roomLabelPoint(shape, style);
-  const size = shape.labelSize ?? style.labelSize;
-  return svgElement("text", {
+  const turn = shape.labelRotation ? `rotate(${shape.labelRotation} ${round(label.x)} ${round(label.y)})` : undefined;
+  return roomLabelLines(shape, style, false).map((line) => svgElement("text", {
     "atv:refpx": round(label.x),
     "atv:refpy": round(label.y),
     fill: LABEL_EXPORT_COLOR,
     "font-family": style.labelFont,
-    "font-size": size,
-    id: `${id}_label`,
+    "font-size": round(line.size),
+    id: line.kind === "name" ? `${id}_label` : `${id}_subtitle`,
     "text-anchor": "middle",
+    transform: turn,
     x: round(label.x),
-    y: round(label.y + size * 0.35)
-  }, escapeXml(shape.name));
+    y: round(label.y + line.dy)
+  }, escapeXml(line.text))).join("\n");
 }
 
 function stroked(shape, paint, id){
@@ -252,10 +270,40 @@ function leaderSvg(room, style, scale, id = `room_${room.id}`){
   ].filter(Boolean);
 }
 
+export const BASE_SUFFIXES = [
+  { id: "", label: "None" },
+  { id: "name", label: "Name" },
+  { id: "subtitle", label: "Subtitle" },
+  { id: "custom", label: "Custom" }
+];
+
+export function thermostatPath(room){
+  return room.thermostatPath ?? room.thermostatBase ?? "";
+}
+
+export function thermostatSuffix(room){
+  if (room.thermostatSuffix === "name") return room.name ?? "";
+  if (room.thermostatSuffix === "subtitle") return room.subtitle ?? "";
+  if (room.thermostatSuffix === "custom") return room.thermostatSuffixText ?? "";
+  return "";
+}
+
+export function thermostatBase(room){
+  const path = thermostatPath(room).trim();
+  const suffix = thermostatSuffix(room).trim();
+  if (!path || !suffix) return path || suffix;
+  return /[._/]$/.test(path) ? `${path}${suffix}` : `${path}.${suffix}`;
+}
+
 function thermostatSvg(room, style, scale, id = `room_${room.id}`){
   const card = thermostatRect(room, style, scale);
   const sx = card.width / INFO_DISPLAY.width;
   const sy = card.height / INFO_DISPLAY.height;
+  const args = [
+    thermostatBase(room) ? svgElement("atv:argument", { name: "base", value: thermostatBase(room) }) : null,
+    room.name && !room.hideName ? svgElement("atv:argument", { name: "name", value: room.name }) : null
+  ].filter(Boolean);
+  const base = args.length ? args.join("") : null;
   return svgElement("svg", {
     "atv:refpx": round(card.x + card.width / 2),
     "atv:refpy": round(card.y + card.height / 2),
@@ -265,8 +313,8 @@ function thermostatSvg(room, style, scale, id = `room_${room.id}`){
     width: INFO_DISPLAY.width,
     x: 0,
     y: 0,
-    "xlink:href": INFO_DISPLAY.path
-  });
+    "xlink:href": room.thermostatHref || INFO_DISPLAY.path
+  }, base);
 }
 
 export function roomsToSvg(shapes, style = ROOM_STYLE, background = "#FFFFFF"){

@@ -120,8 +120,7 @@ function valueField(item){
 }
 
 const DEVICE_NATIVES = {
-  hub: { width: 248.305, height: 88, boxX: 4.153, boxY: 4, boxWidth: 240, boxHeight: 80 },
-  other: { width: 248.31, height: 87.9, boxX: 4.277, boxY: 3.939, boxWidth: 240, boxHeight: 80 }
+  other: { width: 245, height: 85, boxX: 1, boxY: 1, boxWidth: 243, boxHeight: 83 }
 };
 
 function device(item, style){

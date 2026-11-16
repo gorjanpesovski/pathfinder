@@ -5,6 +5,8 @@ import { layoutText } from "@pathfinder/core/tools/text.js";
 import { buildScene, showsIn } from "@pathfinder/diagram/scene.js";
 import { panelSvg } from "@pathfinder/diagram/panel.js";
 import { fitTarget, scaleItems, scaleText } from "@pathfinder/diagram/target.js";
+import { placedTitleBar, titleButtonSvg, buttonIcon, TITLE_BAR } from "@pathfinder/core/titleBar.js";
+import { roundButtonSvg, roundIconSlug } from "@pathfinder/core/roundIcons.js";
 
 export const PGD_VERSION = { ver: "020900744", v: "02.09.00.744" };
 
@@ -22,7 +24,7 @@ export function rgb(hex){
   return `rgb(${(value >> 16) & 255},${(value >> 8) & 255},${value & 255})`;
 }
 
-function attributes(map){
+export function attributes(map){
   return Object.entries(map)
     .filter(([, value]) => value !== undefined && value !== null && value !== false)
     .map(([key, value]) => `${key}="${escapeXml(typeof value === "number" ? num(value) : value)}"`)
@@ -108,21 +110,50 @@ function alarmSvg(){
 
 export const PGD_TAGS = { prefix: "1_", float: "float(swap4,swap2)" };
 
+export function pgdPageName(name){
+  return String(name ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+export function pgdPageFile(value){
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  return /\.jmx$/i.test(text) ? text : `${pgdPageName(text) || text}.jmx`;
+}
+
+export function gestureButton(id, x, y, w, h, action){
+  return `<object class="ButtonWgt" id="${id}" hmiStyle="type:btn">
+ <wgtStyle ${attributes({ type: "momentary", releasePath: "../../shared/gallery/images/bu_other/win-like.svg", x, form: "gesture", pushColor: "rgb(128,128,0)", needlePath: "../../shared/gallery/images/bu_other/win-like-press.svg", y, dx: 1, dy: -1, cx: w / 2, cy: h / 2, value: 0, width: w, height: h, fill: "rgb(160,160,164)", downFillColor: "rgb(160,160,164)" })}/>
+ <links>
+  ${action}
+ </links>
+</object>`;
+}
+
+export function loadPageAction(page){
+  const file = pgdPageFile(page);
+  return file ? `<action ${attributes({ class: "LoadPageAction", actionID: 1, event: "onMouseClick", actionWgt: "_PageMgr", pageName: file, attribute: "onMouseClick" })}/>` : "";
+}
+
 export function pgdTag(name, prefix = ""){
   const tag = String(name ?? "").trim().replace(/\./g, "_");
   return tag && prefix && !tag.startsWith(prefix) ? `${prefix}${tag}` : tag;
 }
 
-function linkEntry(name, tagType, attribute, palette, prefix){
+function linkEntry(name, tagType, attribute, palette, prefix, access = "R"){
   const transform = palette
     ? `\n   <xForms>\n    <xForm class="ColorPaletteCustomXForm" ColorPaletteCustom="${palette.join(";")}" name="ColorPaletteCustom"/>\n   </xForms>\n  `
     : "";
-  const body = `<dataLink class="TagMgrWgt" tagType="${tagType}" sourceType="Tag" tag="${escapeXml(pgdTag(name, prefix))}" dataSource="_TagMgr" tagIndex="-1" widgetType="Project" readWrite="R" attribute="${attribute}"`;
+  const body = `<dataLink class="TagMgrWgt" tagType="${tagType}" sourceType="Tag" tag="${escapeXml(pgdTag(name, prefix))}" dataSource="_TagMgr" tagIndex="-1" widgetType="Project" readWrite="${access}" attribute="${attribute}"`;
   return `  ${body}${palette ? `>${transform}</dataLink>` : "/>"}\n`;
 }
 
-function dataLink(name, tagType, attribute, palette = null, prefix = "", extra = []){
-  const entries = [[attribute, palette], ...extra].map(([key, colors]) => linkEntry(name, tagType, key, colors, prefix)).join("");
+export function dataLink(name, tagType, attribute, palette = null, prefix = "", extra = [], access = "R"){
+  const entries = [[attribute, palette], ...extra].map(([key, colors]) => linkEntry(name, tagType, key, colors, prefix, access)).join("");
   return ` <dataLinks>\n${entries} </dataLinks>\n`;
 }
 
@@ -143,6 +174,7 @@ export function hydronicToPgd(shapes, style = HYDRONIC_STYLE, page = {}){
   const texts = [];
   const images = new Map();
   const objects = [];
+  const areas = [];
   const counters = new Map();
 
   const nextId = (prefix) => {
@@ -165,7 +197,7 @@ export function hydronicToPgd(shapes, style = HYDRONIC_STYLE, page = {}){
   };
 
   const shape = (x, y, w, h, fill, extra = {}) => {
-    objects.push(`<object class="ShapeWgt" id="${nextId("rect")}" static="true">
+    objects.push(`<object class="ShapeWgt" id="${nextId("rect")}">
  <wgtStyle ${attributes({ width: w, x, y, fill: rgb(fill), cx: w / 2, cy: h / 2, height: h, nodeName: "rect", "stroke-width": 0, ...extra })}/>
 </object>`);
   };
@@ -180,7 +212,7 @@ ${links}</object>`);
     const turned = rotation % 360 === 0 ? null : rotationMatrix(w, h, rotation);
     const boxW = turned ? turned.width : w;
     const boxH = turned ? turned.height : h;
-    objects.push(`<object class="ImageWgt" id="${nextId("pfImg")}"${links ? "" : ' static="true"'}>
+    objects.push(`<object class="ImageWgt" id="${nextId("pfImg")}">
  <wgtStyle ${attributes({ width: w, imagePath: imagePath(name, data), x: cx - boxW / 2, y: cy - boxH / 2, cx: boxW / 2, cy: boxH / 2, height: h, ...extra, ...(links ? { forcePaint: 137 } : {}), mtx: turned?.mtx })}/>
 ${links}</object>`);
   };
@@ -188,7 +220,7 @@ ${links}</object>`);
   const label = (value, x, y, w, h, sizePx, options = {}) => {
     if (!value) return;
     const id = textId(value);
-    objects.push(`<object class="LabelWgt" id="${nextId("label")}" static="true">
+    objects.push(`<object class="LabelWgt" id="${nextId("label")}">
  <wgtStyle ${attributes({
    "font-bold": options.bold ? "true" : undefined,
    marker: "true",
@@ -205,7 +237,10 @@ ${links}</object>`);
    width: w,
    wrapping: "true",
    height: h,
-   "font-size": Math.round(sizePx * 0.75)
+   "font-size": Math.round(sizePx * 0.75),
+   "min-font-size": 8,
+   "wrap-type": "wordWrap",
+   "max-font-size": 64
  })}/>
  <links>
   <lang class="MLTextLink" textid="${id}">
@@ -332,6 +367,8 @@ ${variable ? link(variable, floatType, "value") : ""}</object>`);
     generic: (item) => {
       image(`pf_generic_${Math.round(item.width)}x${Math.round(item.height)}`, genericSvg(item.width, item.height), item.cx, item.cy, item.width, item.height, item.rotation ?? 0);
       label(item.name, item.cx - item.width / 2, item.cy - item.height / 2, item.width, item.height, item.fontSize, { align: "center", color: "#475569" });
+      const action = loadPageAction(item.page);
+      if (action) areas.push(gestureButton(nextId("pfArea"), item.cx - item.width / 2, item.cy - item.height / 2, item.width, item.height, action));
     },
     field: (item) => numeric(item.x, item.y, item.width, item.height, item.unit, item.decimals, item.variable),
     label: caption
@@ -353,8 +390,20 @@ ${variable ? link(variable, floatType, "value") : ""}</object>`);
     }
   }
 
+  const bar = placedTitleBar(page.titleBar, fit);
+  if (bar) {
+    const height = bar.title.size * 1.4;
+    label(bar.title.text, bar.title.left, bar.title.centre - height / 2, bar.title.width, height, Math.max(fit.minFont ?? 0, bar.title.size), { bold: true, align: "center", color: TITLE_BAR.color });
+    for (const entry of bar.buttons) {
+      const icon = buttonIcon(entry.button);
+      image(icon ? `pf_button_${roundIconSlug(icon)}` : "pf_button_close", icon ? roundButtonSvg(icon) : titleButtonSvg("close"), entry.x + entry.size / 2, entry.y + entry.size / 2, entry.size, entry.size);
+      const action = loadPageAction(entry.button.page);
+      if (action) areas.push(gestureButton(nextId("pfArea"), entry.x, entry.y, entry.size, entry.size, action));
+    }
+  }
+
   const mlTexts = texts.map((entry) => `     <MLText ${attributes({ L1: entry.text, id: entry.id })}/>`).join("\n");
-  const body = objects.map((entry) => entry.split("\n").map((line) => `  ${line}`).join("\n")).join("\n");
+  const body = [...objects, ...areas].map((entry) => entry.split("\n").map((line) => `  ${line}`).join("\n")).join("\n");
 
   const xml = `<wgtPage rev="1" projectType="HMI Project">
  <object ${attributes({ pageName, pageSize: `${width},${height}`, class: "PageWgt", dataWndSize: "0,70", usedFonts: "Calibri,Tahoma", id: pageName })}>
@@ -362,7 +411,7 @@ ${variable ? link(variable, floatType, "value") : ""}</object>`);
   <object class="PageMLTextMgrWgt" id="_PageMLTextMgrWgt" mgrType="Page" mlFileName="">
    <wgtStyle width="0" x="0" y="0" height="0"/>
    <langs defLangId="L1" curLangId="L1">
-    <lang removable="false" langCode="en-US" langId="L1" writingsystem="Any" name="Lang1" defaultFont="Tahoma"/>
+    <lang removable="false" langCode="en-US" langId="L1" writingsystem="Any" name="Lang1" keypads=";;" defaultFont="Tahoma"/>
    </langs>
    <MLTexts>
 ${mlTexts}

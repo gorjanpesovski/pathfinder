@@ -1,6 +1,7 @@
 <script>
   import { ROOM_CATEGORIES } from "@pathfinder/floorplan/categories.js";
   import { DOOR_TYPES } from "@pathfinder/floorplan/doors.js";
+  import { BASE_SUFFIXES } from "@pathfinder/floorplan/rooms.js";
   import SelectionOptions from "./SelectionOptions.svelte";
   import { tooltips } from "@pathfinder/core/actions/tooltips.js";
   import MediumPicker from "@pathfinder/diagram/components/MediumPicker.svelte";
@@ -69,6 +70,7 @@
     roomlabels = null,
     thermostats = null,
     onthermostatsize,
+    onthermostatlink = null,
     onopacity,
     onfitimage,
     onsetscale,
@@ -76,16 +78,23 @@
     ondoorremove,
     onradius,
     onname,
+    onsubtitle,
+    onnumberrooms,
     parts = null,
     onpartsremove,
     onkind,
     onlabelsize,
+    onlabelrotation,
     onhideedges,
     onshowname,
     ondelete,
     registers = null,
     onregisters = null
   } = $props();
+
+  let numberField = $state("name");
+  let numberStart = $state("");
+
 
   const NAMES = {
     select: "Select",
@@ -129,6 +138,20 @@
     return `${count} ${word}${count === 1 ? "" : "s"}`;
   }
 </script>
+
+{#snippet labelRotation(value)}
+  {#if onlabelrotation}
+    <label>
+      Name angle
+      <input type="number" min="-180" max="180" step="1" value={value ?? ""} placeholder="–"
+             onchange={(e) => { const next = readNumber(e, -180, 180); if (next !== null) onlabelrotation(next); }}
+             onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
+      <span class="unit">°</span>
+    </label>
+    <button type="button" title="Turn the name 90° anticlockwise" aria-label="Turn the name anticlockwise" class="turn" onclick={() => onlabelrotation(-90, true)}><svg class="turn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/></svg>90°</button>
+    <button type="button" title="Turn the name 90° clockwise" aria-label="Turn the name clockwise" class="turn" onclick={() => onlabelrotation(90, true)}><svg class="turn-icon" viewBox="0 0 24 24" aria-hidden="true" style="transform: scaleX(-1)"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/></svg>90°</button>
+  {/if}
+{/snippet}
 
 <style>
   .tool-options {
@@ -278,6 +301,45 @@
     color: #cbd5e1;
     cursor: not-allowed;
   }
+
+  .number-label {
+    margin-left: 6px;
+  }
+
+  input.number-start {
+    width: 80px;
+  }
+
+  button.turn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .turn-icon {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  input.thermostat-href,
+  input.thermostat-base {
+    width: 220px;
+    transition: width 0.15s ease;
+  }
+
+  input.thermostat-suffix {
+    width: 120px;
+  }
+
+  input.thermostat-href:focus,
+  input.thermostat-base:focus {
+    width: min(620px, 50vw);
+  }
 </style>
 
 {#snippet kindSwitch()}
@@ -366,6 +428,20 @@
     {:else if selection?.count > 1}
       <span>{selection.grouped ? `Group · ${plural(selection.count, "shape")}` : `${plural(selection.count, "shape")} selected`}</span>
       {@render kindSwitch()}
+      {#if selection.rooms > 1 && onnumberrooms}
+        <span class="number-label">Number</span>
+        <div class="segmented" role="group" aria-label="Number which text">
+          <button type="button" class:active={numberField === "name"} aria-pressed={numberField === "name"} onclick={() => numberField = "name"}>Name</button>
+          <button type="button" class:active={numberField === "subtitle"} aria-pressed={numberField === "subtitle"} onclick={() => numberField = "subtitle"}>Subtitle</button>
+        </div>
+        <label>
+          from
+          <input type="text" class="number-start" placeholder="e.g. 149" bind:value={numberStart}
+                 onkeydown={(e) => e.key === "Enter" && numberStart.trim() && onnumberrooms({ field: numberField, start: numberStart })}>
+        </label>
+        <button type="button" disabled={!numberStart.trim()} title="Numbers the rooms in the order you selected them"
+                onclick={() => onnumberrooms({ field: numberField, start: numberStart })}>Apply</button>
+      {/if}
     {:else if selection}
       {#if selection.kinds}
         {@render kindSwitch()}
@@ -377,6 +453,12 @@
           Name
           <input type="text" value={selection.shape.name}
                  onchange={(e) => onname(e.currentTarget.value)}
+                 onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
+        </label>
+        <label>
+          Subtitle
+          <input type="text" value={selection.shape.subtitle ?? ""} placeholder="e.g. 138"
+                 onchange={(e) => onsubtitle(e.currentTarget.value)}
                  onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
         </label>
       {/if}
@@ -422,7 +504,39 @@
                onchange={(e) => onshowname(e.currentTarget.checked)}>
         Room name
       </label>
-      <button type="button" onclick={() => onthermostat(false)}>Remove thermostat</button>
+      {#if onthermostatlink}
+        <label title="The atvise object display the thermostat is exported as (xlink:href)">
+          Object
+          <input type="text" class="thermostat-href" list="thermostat-objects" value={thermostats.href ?? ""} placeholder="Mixed"
+                 onchange={(e) => onthermostatlink("href", e.currentTarget.value)}
+                 onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
+          <datalist id="thermostat-objects">
+            <option value={thermostats.defaultHref}></option>
+          </datalist>
+        </label>
+        <label title={thermostats.base ? `Base: ${thermostats.base}` : "The start of the base parameter, e.g. AGENT.OBJECTS.Prostorska_Regulacija_KNX.7N"}>
+          Path
+          <input type="text" class="thermostat-base" value={thermostats.path ?? ""} placeholder={thermostats.path === null ? "Mixed" : "none"}
+                 onchange={(e) => onthermostatlink("path", e.currentTarget.value)}
+                 onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
+        </label>
+        <label title="Added to the end of the path, with a dot between them">
+          Suffix
+          <select value={thermostats.suffix ?? "mixed"} onchange={(e) => onthermostatlink("suffix", e.currentTarget.value)}>
+            {#if thermostats.suffix === null}
+              <option value="mixed" disabled>Mixed</option>
+            {/if}
+            {#each BASE_SUFFIXES as option (option.id)}
+              <option value={option.id}>{option.label}</option>
+            {/each}
+          </select>
+        </label>
+        {#if thermostats.suffix === "custom"}
+          <input type="text" class="thermostat-suffix" aria-label="Custom suffix" value={thermostats.suffixText ?? ""} placeholder={thermostats.suffixText === null ? "Mixed" : "Suffix"}
+                 onchange={(e) => onthermostatlink("suffixText", e.currentTarget.value)}
+                 onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
+        {/if}
+      {/if}
     {:else if roomlabels}
       <span>{plural(roomlabels.count, "room name")}</span>
       <label>
@@ -431,6 +545,7 @@
                onchange={(e) => { const next = readNumber(e, 6, 120); if (next !== null) onlabelsize(next); }}
                onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
       </label>
+      {@render labelRotation(roomlabels.labelRotation)}
     {:else}
       <span class="idle">Nothing selected · click an element, or drag to select an area</span>
     {/if}
@@ -441,6 +556,7 @@
                onchange={(e) => { const next = readNumber(e, 6, 120); if (next !== null) onlabelsize(next); }}
                onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
       </label>
+      {@render labelRotation(selection.labelRotation)}
       <label>
         Category
         <select value={selection.category} onchange={(e) => oncategory(e.currentTarget.value)}>

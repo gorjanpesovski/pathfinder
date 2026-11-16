@@ -58,6 +58,14 @@ export function createElements(ctx){
     }
   }
 
+  function setGenericPage(value){
+    const page = String(value ?? "").trim();
+    for (const element of selectedElements().filter((entry) => HYDRONIC_ELEMENTS[entry.type]?.generic)) {
+      if (page) element.page = page;
+      else delete element.page;
+    }
+  }
+
   function setNameSize(value){
     ctx.editKey = "name-size";
     for (const element of selectedElements()) {
@@ -294,5 +302,5 @@ export function createElements(ctx){
     element.name = value.trim();
   }
 
-  return { selectedElements, setElementSize, toggleTankProbe, setPanelStyle, setGenericExport, setNameSize, beginElementScale, beginBarScale, keepBarEnds, centred, resetElementSize, centreFor, rotateElements, hydronicPlacement, meterNameAnchor, legEndsOf, placeHydronic, commitElementRename };
+  return { selectedElements, setElementSize, toggleTankProbe, setPanelStyle, setGenericExport, setGenericPage, setNameSize, beginElementScale, beginBarScale, keepBarEnds, centred, resetElementSize, centreFor, rotateElements, hydronicPlacement, meterNameAnchor, legEndsOf, placeHydronic, commitElementRename };
 }

@@ -93,7 +93,7 @@ export function createPages(ctx){
     const copied = copyPageShapes(storedShapes(ctx.app, pageId), () => ctx.nextId++);
     const id = newPageId();
     stashCurrent();
-    set.list.splice(index + 1, 0, { id, name: pageCopyName(source.name, set.list) });
+    set.list.splice(index + 1, 0, { id, name: pageCopyName(source.name, set.list), ...(source.header ? { header: structuredClone($state.snapshot(source.header)) } : {}) });
     set.active = id;
     ctx.documents[`${ctx.app}:${id}`] = { shapes: copied, history: null };
     loadStashed(stashKey(ctx.app));

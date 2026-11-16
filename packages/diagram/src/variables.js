@@ -2,7 +2,7 @@ import { HYDRONIC_ELEMENTS, METER_MEASURES } from "./elements.js";
 import { readoutRows } from "./readout.js";
 import { TANK_PROBES, hasTankProbes } from "./tank.js";
 
-const NAME = /^[A-Za-z_][\w.]*$/;
+const NAME = /^[A-Za-z_](?:[\w.]|\[\d+\])*$/;
 
 export function variableName(name){
   return String(name ?? "").trim().replace(/^\.+|\.+$/g, "").replace(/\./g, "_");

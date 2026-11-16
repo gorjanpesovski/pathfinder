@@ -3,12 +3,17 @@
 <script>
   let { item } = $props();
 
-  const W = 240;
-  const HUB_NODES = [0.1507, 0.3243, 0.4979, 0.6715, 0.8451];
-  const H = 80;
-  const INK = "#414142";
+  const W = 243;
+  const H = 83;
+  const BORDER = "#475569";
+  const NAME = "#1E293B";
+  const TEXT = "#475569";
+  const MUTED = "#64748B";
+  const IDLE = "#CBD5E1";
+  const RING = "#94A3B8";
   const FONT = "Roboto, 'IBM Plex Sans', sans-serif";
 
+  let fill = $derived(`device-fill-${item.id}`);
   let detailed = $derived(item.device === "ip" || item.device === "rtu");
   let transform = $derived([
     item.rotation ? `rotate(${item.rotation} ${item.cx} ${item.cy})` : "",
@@ -22,25 +27,25 @@
 </script>
 
 <g {transform}>
-  <rect x="0" y="0" width={W} height={H} rx="2.4" fill="#E0E0E1" stroke={INK} stroke-width="3"/>
-  {#each item.device === "hub" ? HUB_NODES : [0.5] as fraction}
-    <rect x={W * fraction - 15} y="-4" width="30" height="5" rx="2.5" fill={INK}/>
-    <rect x={W * fraction - 15} y={H - 1} width="30" height="5" rx="2.5" fill={INK}/>
-  {/each}
-  <rect x="-4" y={H / 2 - 15} width="5" height="30" rx="2.5" fill={INK}/>
-  <rect x={W - 1} y={H / 2 - 15} width="5" height="30" rx="2.5" fill={INK}/>
+  <defs>
+    <linearGradient id={fill} x1="0.5" x2="0.5" y1="0.43734" y2="1.01491">
+      <stop offset="0" stop-color="#F8FAFC"/>
+      <stop offset="1" stop-color="#F1F5F9"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width={W} height={H} rx="6.075" ry="6.225" fill="url(#{fill})" stroke={BORDER} stroke-width="2"/>
   {#if detailed}
-    <text x="10" y="22" font-family={FONT} font-size="18" font-weight="bold" fill={INK}>{fit(item.name, 20)}</text>
-    <text x="10" y="46" font-family={FONT} font-size="18" fill={INK}>{fit(item.address, 15)}</text>
-    <text x="10" y="70" font-family={FONT} font-size="18" font-weight="bold" fill="#2A7A53">GOOD</text>
-    <text x="196" y="46" font-family={FONT} font-size="18" fill={INK}>S</text>
-    <text x="196" y="70" font-family={FONT} font-size="18" fill={INK}>R</text>
-    <circle cx="222" cy="40" r="8" fill="#6B7280" stroke={INK} stroke-width="1.5"/>
-    <circle cx="222" cy="64" r="8" fill="#6B7280" stroke={INK} stroke-width="1.5"/>
+    <text x="15.223" y="23.702" font-family={FONT} font-size="18" font-weight="bold" fill={NAME}>{fit(item.name, 20)}</text>
+    <text x="15.223" y="47.303" font-family={FONT} font-size="18" fill={TEXT}>{fit(item.address, 17)}</text>
+    <text x="15.223" y="71.637" font-family={FONT} font-size="18" font-weight="bold" fill={MUTED}>...</text>
+    <text x="198.038" y="47.303" font-family={FONT} font-size="18" fill={TEXT}>S</text>
+    <text x="198.038" y="71.637" font-family={FONT} font-size="18" fill={TEXT}>R</text>
+    <circle cx="223.479" cy="41.304" r="7" fill={IDLE} stroke={RING} stroke-width="1"/>
+    <circle cx="223.479" cy="65.637" r="7" fill={IDLE} stroke={RING} stroke-width="1"/>
   {:else if item.device === "gateway"}
-    <text x={W / 2} y="36" text-anchor="middle" font-family={FONT} font-size="18" font-weight="bold" fill={INK}>{fit(item.name, 22)}</text>
-    <text x={W / 2} y="60" text-anchor="middle" font-family={FONT} font-size="18" fill={INK}>{fit(item.address, 22)}</text>
+    <text x={W / 2} y="35.5" text-anchor="middle" font-family={FONT} font-size="18" font-weight="bold" fill={NAME}>{fit(item.name, 22)}</text>
+    <text x={W / 2} y="59.5" text-anchor="middle" font-family={FONT} font-size="18" fill={TEXT}>{fit(item.address, 22)}</text>
   {:else}
-    <text x={W / 2} y={H / 2 + 6} text-anchor="middle" font-family={FONT} font-size="18" font-weight="bold" fill={INK}>{fit(item.name, 22)}</text>
+    <text x={W / 2} y={H / 2 + 6} text-anchor="middle" font-family={FONT} font-size="18" font-weight="bold" fill={NAME}>{fit(item.name, 22)}</text>
   {/if}
 </g>

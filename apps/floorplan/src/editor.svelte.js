@@ -86,6 +86,18 @@ export function createFloorplan(ctx){
     for (const shape of [...ctx.selectedShapes, ...labelled]) if (shape?.kind === "room") shape.labelSize = value;
   }
 
+  function setLabelRotation(value, relative = false){
+    ctx.editKey = relative ? null : "label-rotation";
+    const labelled = ctx.selectedLabels.filter((key) => key.kind === "room").map((key) => ctx.shapeById(key.shapeId));
+    for (const shape of new Set([...ctx.selectedShapes, ...labelled])) {
+      if (shape?.kind !== "room") continue;
+      let angle = ((relative ? (shape.labelRotation ?? 0) + value : value) % 360 + 360) % 360;
+      if (angle > 180) angle -= 360;
+      if (Math.round(angle) === 0) delete shape.labelRotation;
+      else shape.labelRotation = Math.round(angle);
+    }
+  }
+
   function setCornerRadius(value){
     ctx.editKey = "radius";
     for (const key of ctx.activePoints) {
@@ -380,6 +392,18 @@ export function createFloorplan(ctx){
       if (!room.regulated) continue;
       if (percent === null) delete room.thermostatScale;
       else room.thermostatScale = Math.min(4, Math.max(0.1, percent / 100));
+    }
+  }
+
+  function setThermostatLink(field, value){
+    const text = String(value ?? "").trim();
+    const key = { href: "thermostatHref", path: "thermostatPath", suffix: "thermostatSuffix", suffixText: "thermostatSuffixText" }[field];
+    if (!key) return;
+    for (const room of targetRooms()) {
+      if (!room.regulated) continue;
+      if (field === "path" && room.thermostatBase !== undefined) delete room.thermostatBase;
+      if (text) room[key] = text;
+      else delete room[key];
     }
   }
 
@@ -850,8 +874,30 @@ export function createFloorplan(ctx){
   }
 
   function setRoomName(room, value){
-    const name = value.trim();
-    room.name = name || nextRoomName(ctx.shapes.filter((shape) => shape !== room));
+    room.name = String(value ?? "").trim();
+  }
+
+  function roomSequence(start, count){
+    const text = String(start ?? "").trim();
+    const match = /^(.*?)(\d+)(\D*)$/.exec(text);
+    if (!match) return Array.from({ length: count }, (_, index) => `${text}${text ? " " : ""}${index + 1}`);
+    const [, prefix, digits, suffix] = match;
+    return Array.from({ length: count }, (_, index) => `${prefix}${String(Number(digits) + index).padStart(digits.length, "0")}${suffix}`);
+  }
+
+  function numberRooms({ field, start }){
+    const rooms = ctx.selectedShapes.filter((shape) => shape.kind === "room");
+    const names = roomSequence(start, rooms.length);
+    rooms.forEach((room, index) => {
+      if (field === "subtitle") room.subtitle = names[index];
+      else room.name = names[index];
+    });
+  }
+
+  function setRoomSubtitle(room, value){
+    const subtitle = String(value ?? "").trim();
+    if (subtitle) room.subtitle = subtitle;
+    else delete room.subtitle;
   }
 
   function commitRename(value){
@@ -866,8 +912,7 @@ export function createFloorplan(ctx){
 
   function commitRoomName(event){
     if (!ctx.selectedRoom) return;
-    const name = event.currentTarget.value.trim();
-    ctx.selectedRoom.name = name || nextRoomName(ctx.shapes.filter((shape) => shape !== ctx.selectedRoom));
+    ctx.selectedRoom.name = event.currentTarget.value.trim();
   }
 
   function roomPoint(raw, event){
@@ -1009,5 +1054,5 @@ export function createFloorplan(ctx){
     return false;
   }
 
-  return { cornerCurved, edgeHiddenState, edgeEnds, twinEdges, setEdgeHidden, hideEdges, setShapeKind, showRoomNames, setLabelSize, setCornerRadius, ensureHandles, pointGroup, snapCandidates, applyPointDelta, beginPointDrag, beginEdgeDrag, beginHandleDrag, beginAnchorConvert, deletePoints, thermostatState, leaderState, setThermostatLeader, beginThermostatDotDrag, setThermostat, setThermostatSize, copyFurniture, partCenter, doorClashes, pasteDoor, pasteFurniture, resolvePart, samePart, pickPart, selectAlikeParts, partBox, shiftParts, roomInterior, alignParts, distributeParts, removeParts, partEntries, transformParts, commonCategory, setCategory, placeDoors, doorCenter, beginDoorDrag, updateDoor, removeDoor, furnishRoom, furnishSelected, clearFurniture, furnishOffices, beginFurnitureDrag, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, startCalibration, cancelCalibration, calibrationDown, commitCalibration, resizeDoorsAndFurniture, setRoomName, commitRename, renameRoom, commitRoomName, roomPoint, roomClick, finishPolygon, penDown, pullPenHandle, finishPen, roomKeydown };
+  return { cornerCurved, edgeHiddenState, edgeEnds, twinEdges, setEdgeHidden, hideEdges, setShapeKind, showRoomNames, setLabelSize, setLabelRotation, setCornerRadius, ensureHandles, pointGroup, snapCandidates, applyPointDelta, beginPointDrag, beginEdgeDrag, beginHandleDrag, beginAnchorConvert, deletePoints, thermostatState, leaderState, setThermostatLeader, beginThermostatDotDrag, setThermostat, setThermostatSize, setThermostatLink, copyFurniture, partCenter, doorClashes, pasteDoor, pasteFurniture, resolvePart, samePart, pickPart, selectAlikeParts, partBox, shiftParts, roomInterior, alignParts, distributeParts, removeParts, partEntries, transformParts, commonCategory, setCategory, placeDoors, doorCenter, beginDoorDrag, updateDoor, removeDoor, furnishRoom, furnishSelected, clearFurniture, furnishOffices, beginFurnitureDrag, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, startCalibration, cancelCalibration, calibrationDown, commitCalibration, resizeDoorsAndFurniture, setRoomName, setRoomSubtitle, numberRooms, commitRename, renameRoom, commitRoomName, roomPoint, roomClick, finishPolygon, penDown, pullPenHandle, finishPen, roomKeydown };
 }

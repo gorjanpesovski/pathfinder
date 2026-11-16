@@ -13,6 +13,7 @@ import { anchorNames, nameFittings } from "@pathfinder/diagram/fittingLabel.js";
 import { migrateBranches } from "@pathfinder/diagram/branch.js";
 import { variableName } from "@pathfinder/diagram/variables.js";
 import { importablePages, shiftIds, imageIdsIn, shiftImageId } from "@pathfinder/core/importPages.js";
+import { cleanHeader, titleBarSettings } from "@pathfinder/core/titleBar.js";
 import { APP_DATA, readDocument, blankPart, partText, appLabel } from "./documents.js";
 import { addRecent, takeQueuedOpen } from "$lib/main/recent.js";
 import { preferences } from "$lib/main/preferences.svelte.js";
@@ -56,13 +57,15 @@ export function createProject(ctx){
   function projectSettings(){
     return {
       grid: { size: ctx.gridSize, majorEvery: ctx.majorEvery, show: ctx.showGrid, snap: ctx.snapToGrid, minorColor: ctx.gridMinorColor, majorColor: ctx.gridMajorColor },
+      titleBar: $state.snapshot(ctx.titleBarConfig),
       drawing: { lineColor: ctx.lineColor, lineWidth: ctx.lineWidth, rectStroke: ctx.rectStroke, rectFill: ctx.rectFill, rectFilled: ctx.rectFilled },
       rooms: {
         roomFill: ctx.roomFill, roomStroke: ctx.roomStroke, labelColor: ctx.roomLabelColor, floorFill: ctx.floorFill, floorStroke: ctx.floorStroke, categoryColors: $state.snapshot(ctx.categoryColors),
         furnitureOpacity: ctx.furnitureOpacity, unitsPerMetre: ctx.unitsPerMetre, floorWallWidth: ctx.floorWallWidth, roomWallWidth: ctx.roomWallWidth, wallStroke: ctx.wallStroke, wallWidth: ctx.wallWidth
       },
       hydronic: { library: ctx.hydronicLibrary, nodePrefix: ctx.nodePrefix, pgdPrefix: ctx.pgdPrefix, pgdFloat: ctx.pgdFloat, targets: $state.snapshot(ctx.exportTargets), flowColours: ctx.flowColours, variableSources: $state.snapshot(ctx.variableSources) },
-      wiring: { paper: ctx.wiringPaper }
+      wiring: { paper: ctx.wiringPaper },
+      network: { connect: $state.snapshot(ctx.connectBase), folder: ctx.connectFolder }
     };
   }
 
@@ -103,12 +106,15 @@ export function createProject(ctx){
     ctx.pgdFloat = text(settings?.hydronic?.pgdFloat, preferences.pgdFloat);
     ctx.flowColours = flag(settings?.hydronic?.flowColours, false);
     ctx.variableSources = cleanSources(settings?.hydronic?.variableSources);
+    ctx.connectBase = { source: text(settings?.network?.connect?.source, "Connect"), namespace: text(settings?.network?.connect?.namespace, "1") };
+    ctx.connectFolder = typeof settings?.network?.folder === "string" ? settings.network.folder : "";
     ctx.wiringPaper = PAPERS[settings?.wiring?.paper] ? settings.wiring.paper : preferences.paper;
+    ctx.titleBarConfig = titleBarSettings(settings?.titleBar);
   }
 
   function appContent(appId){
     const set = ctx.pageSets[appId];
-    if (set) return { pages: { active: set.active, list: set.list.map((page) => ({ id: page.id, name: page.name, shapes: ctx.storedShapes(appId, page.id) })) } };
+    if (set) return { pages: { active: set.active, list: set.list.map((page) => ({ id: page.id, name: page.name, ...(page.header ? { header: $state.snapshot(page.header) } : {}), shapes: ctx.storedShapes(appId, page.id) })) } };
     return { shapes: appId === ctx.app ? $state.snapshot(ctx.shapes) : ctx.documents[appId]?.shapes ?? [] };
   }
 
@@ -168,10 +174,10 @@ export function createProject(ctx){
     if (ctx.PAGED_APPS.includes(appId)) {
       const saved = part.pages;
       const list = Array.isArray(saved?.list) && saved.list.length
-        ? saved.list.map((page, index) => ({ id: typeof page.id === "string" && page.id ? page.id : ctx.newPageId(), name: typeof page.name === "string" && page.name.trim() ? page.name.trim() : `Page ${index + 1}`, shapes: page.shapes }))
+        ? saved.list.map((page, index) => ({ id: typeof page.id === "string" && page.id ? page.id : ctx.newPageId(), name: typeof page.name === "string" && page.name.trim() ? page.name.trim() : `Page ${index + 1}`, header: cleanHeader(page.header), shapes: page.shapes }))
         : [{ id: ctx.newPageId(), name: "Page 1", shapes: part.shapes }];
       const active = list.some((page) => page.id === saved?.active) ? saved.active : list[0].id;
-      ctx.pageSets[appId] = { active, list: list.map((page) => ({ id: page.id, name: page.name })) };
+      ctx.pageSets[appId] = { active, list: list.map((page) => ({ id: page.id, name: page.name, ...(page.header ? { header: page.header } : {}) })) };
       for (const page of list) ctx.documents[`${appId}:${page.id}`] = { shapes: prepareShapes(page.shapes), history: null };
     } else {
       ctx.documents[appId] = { shapes: prepareShapes(part.shapes), history: null };
@@ -464,7 +470,8 @@ export function createProject(ctx){
         taken.add(name);
         const id = ctx.newPageId();
         first ??= id;
-        set.list.push({ id, name });
+        const header = cleanHeader(page.header);
+        set.list.push({ id, name, ...(header ? { header } : {}) });
         ctx.documents[`${ctx.app}:${id}`] = { shapes: prepareShapes(page.shapes), history: null };
       }
       set.active = first;

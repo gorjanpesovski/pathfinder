@@ -100,6 +100,12 @@ export function endpointPose(end, byId, hostRoute = null, toward = null){
   }
   const element = byId.get(end.id);
   if (!element || element.kind !== "equipment") return null;
+  const spec = HYDRONIC_ELEMENTS[element.type];
+  if (spec?.centerPorts || spec?.ports) {
+    const nearest = elementPorts(element).filter((port) => port.side === end.side)
+      .reduce((best, port) => !best || Math.abs(port.offset - end.offset) < Math.abs(best.offset - end.offset) ? port : best, null);
+    if (nearest) return { point: nearest.point, normal: nearest.normal };
+  }
   return portPose(element, end);
 }
 

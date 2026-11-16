@@ -14,7 +14,7 @@ export function createNetwork(ctx){
   function connectSelected({ topology, medium }){
     const selection = ctx.networkSelection;
     if (!selection?.centre || !selection.devices.length) return;
-    const pipes = connectNetwork($state.snapshot(selection.centre), $state.snapshot(selection.devices), topology, medium, ctx.pipeThickness, () => ctx.nextId++);
+    const pipes = connectNetwork($state.snapshot(selection.centre), $state.snapshot(selection.devices), topology, medium, ctx.pipeThickness, () => ctx.nextId++, $state.snapshot(ctx.shapes));
     ctx.shapes.push(...pipes);
     ctx.showFileNotice(`Connected ${selection.devices.length} device${selection.devices.length === 1 ? "" : "s"} as a ${topology === "daisy" ? "daisy chain" : topology}`);
   }
@@ -37,7 +37,7 @@ export function createNetwork(ctx){
     };
     const added = placeDevices(anchor, type, count, name, slave, ip, room, symbols).map((device) => ({ id: ctx.nextId++, ...device }));
     ctx.shapes.push(...added);
-    if (centre) ctx.shapes.push(...connectNetwork($state.snapshot(centre), added, topology, medium, ctx.pipeThickness, () => ctx.nextId++));
+    if (centre) ctx.shapes.push(...connectNetwork($state.snapshot(centre), added, topology, medium, ctx.pipeThickness, () => ctx.nextId++, $state.snapshot(ctx.shapes)));
     ctx.pickTool("select");
     ctx.selectedIds = added.map((device) => device.id);
     ctx.selectedId = added[0]?.id ?? null;

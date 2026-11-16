@@ -1,7 +1,7 @@
 
 import { electricSize } from "./electric/symbols.js";
 
-const HUB_NODES = [0.1507, 0.3243, 0.4979, 0.6715, 0.8451];
+const HUB_NODES = [0.1528, 0.3264, 0.5, 0.6736, 0.8472];
 const HUB_PORTS = { top: HUB_NODES, bottom: HUB_NODES, left: [0.5], right: [0.5] };
 
 export const METER_MEASURES = [
@@ -42,11 +42,11 @@ export const HYDRONIC_ELEMENTS = {
   statusLed: { label: "Status LED", path: "SYSTEM.LIBRARY.PROJECT.OBJECTDISPLAYS.7.%20Indikatorji.General", native: { width: 22, height: 22 }, width: 22, height: 22, noPorts: true, nameless: true },
   panel: { label: "Shape", width: 200, height: 70, noPorts: true, nameless: true, overlay: true, panel: true, freeAspect: true },
   alarm: { label: "Alarm", atv: "Opozorilo", native: { width: 80, height: 80 }, width: 60, height: 60, noPorts: true, nameless: true, overlay: true },
-  router: { label: "Router", atv: "Topologija.Hub", width: 240, height: 80, device: "hub", ownLabel: true, ports: HUB_PORTS },
-  networkSwitch: { label: "Switch", atv: "Topologija.Hub", width: 240, height: 80, device: "hub", ownLabel: true, ports: HUB_PORTS },
-  ipDevice: { label: "IP device", atv: "Topologija.IP_Naprava", width: 240, height: 80, device: "ip", ownLabel: true, centerPorts: true },
-  rtuDevice: { label: "RTU device", atv: "Topologija.RTU_Naprava", width: 240, height: 80, device: "rtu", ownLabel: true, centerPorts: true },
-  gateway: { label: "Gateway", atv: "Topologija.Gateway", width: 240, height: 80, device: "gateway", ownLabel: true, centerPorts: true },
+  router: { label: "Router", atv: "Topologija.Hub", width: 243, height: 83, device: "hub", ownLabel: true, ports: HUB_PORTS },
+  networkSwitch: { label: "Switch", atv: "Topologija.Hub", width: 243, height: 83, device: "hub", ownLabel: true, ports: HUB_PORTS },
+  ipDevice: { label: "IP device", atv: "Topologija.IP_Naprava", width: 243, height: 83, device: "ip", ownLabel: true, centerPorts: true },
+  rtuDevice: { label: "RTU device", atv: "Topologija.RTU_Naprava", width: 243, height: 83, device: "rtu", ownLabel: true, centerPorts: true },
+  gateway: { label: "Gateway", atv: "Topologija.Gateway", width: 243, height: 83, device: "gateway", ownLabel: true, centerPorts: true },
   controller: { label: "Controller", ...electricSize("controller"), electric: true, ownLabel: true },
   terminalStrip: { label: "Terminals", ...electricSize("terminalStrip"), electric: true, ownLabel: true },
   cable: { label: "Cable", ...electricSize("cable"), electric: true, ownLabel: true },

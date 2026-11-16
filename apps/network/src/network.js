@@ -13,6 +13,7 @@ const COLUMN_GAP = 40;
 const FIRST_ROW = 160;
 const ROW_LIMIT = 6;
 const STAR_LANE = 20;
+const CLEARANCE = 10;
 
 function snap(value){
   return Math.round(value / GRID) * GRID;
@@ -71,10 +72,55 @@ function hubPorts(frame, hub, count){
   return ports.slice(start, start + count);
 }
 
+function exact(value){
+  return Math.round(value * 100) / 100;
+}
+
 function worldPoints(frame, list){
   return list.map((point) => {
     const world = frame.world(point);
-    return { x: snap(world.x), y: snap(world.y) };
+    return { x: exact(world.x), y: exact(world.y) };
+  });
+}
+
+function onPipe(frame, pipe, point){
+  const world = frame.world(point);
+  return { pipe: pipe.id, x: exact(world.x), y: exact(world.y) };
+}
+
+function clamp(value, low, high){
+  return Math.min(high, Math.max(low, value));
+}
+
+function gapTo(value, low, high){
+  return value < low ? low - value : value > high ? value - high : 0;
+}
+
+function channels(boxes, top, bottom){
+  const blocks = boxes
+    .filter((box) => box.y < bottom && box.y + box.height > top)
+    .map((box) => [box.x - CLEARANCE, box.x + box.width + CLEARANCE])
+    .sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [a, b] of blocks) {
+    const last = merged[merged.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  if (!merged.length) return null;
+  const list = [merged[0][0], merged[merged.length - 1][1]];
+  for (let index = 1; index < merged.length; index += 1) list.push((merged[index - 1][1] + merged[index][0]) / 2);
+  return list;
+}
+
+function riserX(boxes, top, bottom, span, target, entry){
+  const free = channels(boxes, top, bottom);
+  const options = free ?? [clamp(target.low, span.low, span.high), clamp(target.high, span.low, span.high), span.low, span.high];
+  const score = (x) => gapTo(x, span.low, span.high) + gapTo(x, target.low, target.high);
+  return options.reduce((best, x) => {
+    const a = score(x);
+    const b = score(best);
+    return a < b - 0.01 || (Math.abs(a - b) <= 0.01 && Math.abs(x - entry) < Math.abs(best - entry)) ? x : best;
   });
 }
 
@@ -92,7 +138,7 @@ function rows(frame, devices){
   return groups;
 }
 
-export function connectNetwork(hub, devices, topology, medium, width, nextId){
+export function connectNetwork(hub, devices, topology, medium, width, nextId, others = []){
   if (!devices.length) return [];
   const frame = FRAMES[direction(hub, devices)];
   const hubBox = localBox(frame, hub);
@@ -150,38 +196,48 @@ export function connectNetwork(hub, devices, topology, medium, width, nextId){
     return pipes;
   }
 
-  const drops = firstRow.map((target) => ({ target, port: nearestPort(frame, target.element, "top", target.box.cx) }));
+  const skip = new Set([hub.id]);
+  const boxes = others.filter((shape) => shape.kind === "equipment" && !skip.has(shape.id)).map((shape) => localBox(frame, shape));
   const out = nearestPort(frame, hub, "bottom", hubBox.cx);
-  const xs = drops.map((drop) => drop.port.at.x);
-  const low = Math.min(...xs);
-  const high = Math.max(...xs);
-  let trunk;
-  if (drops.length === 1) {
-    trunk = pipe(out.end, drops[0].port.end, [{ x: out.at.x, y: busY }, { x: drops[0].port.at.x, y: busY }]);
-  } else if (out.at.x > low && out.at.x < high) {
-    const left = drops.find((drop) => drop.port.at.x === low);
-    const right = drops.find((drop) => drop.port.at.x === high);
-    trunk = pipe(left.port.end, right.port.end, [{ x: low, y: busY }, { x: high, y: busY }]);
-    const junction = frame.world({ x: out.at.x, y: busY });
-    pipe(out.end, { pipe: trunk.id, x: snap(junction.x), y: snap(junction.y) }, [{ x: out.at.x, y: busY }]);
-  } else {
-    const far = drops.reduce((best, drop) => Math.abs(drop.port.at.x - out.at.x) > Math.abs(best.port.at.x - out.at.x) ? drop : best);
-    trunk = pipe(out.end, far.port.end, [{ x: out.at.x, y: busY }, { x: far.port.at.x, y: busY }]);
-  }
-  for (const drop of drops) {
-    if (trunk.to.id === drop.target.element.id || trunk.from.id === drop.target.element.id) continue;
-    const junction = frame.world({ x: drop.port.at.x, y: busY });
-    pipe({ pipe: trunk.id, x: snap(junction.x), y: snap(junction.y) }, drop.port.end, [{ x: drop.port.at.x, y: busY }]);
-  }
-  for (let index = 1; index < layout.length; index += 1) {
-    for (const target of layout[index]) {
-      const above = layout[index - 1].reduce((best, entry) => Math.abs(entry.box.cx - target.box.cx) < Math.abs(best.box.cx - target.box.cx) ? entry : best);
-      const exit = nearestPort(frame, above.element, "bottom", above.box.cx);
-      const entry = nearestPort(frame, target.element, "top", target.box.cx);
-      const mid = (exit.at.y + entry.at.y) / 2;
-      pipe(exit.end, entry.end, [{ x: exit.at.x, y: mid }, { x: entry.at.x, y: mid }]);
+  let previousBottom = hubBox.y + hubBox.height;
+  let upstream = null;
+  let entryX = out.at.x;
+  layout.forEach((group, index) => {
+    const top = Math.min(...group.map((entry) => entry.box.y));
+    const y = snap(previousBottom + (top - previousBottom) / 2);
+    const drops = group.map((target) => ({ target, port: nearestPort(frame, target.element, "top", target.box.cx) }));
+    const xs = drops.map((drop) => drop.port.at.x);
+    const low = Math.min(...xs);
+    const high = Math.max(...xs);
+    let feedFrom;
+    let lead;
+    if (!upstream) {
+      feedFrom = out.end;
+      lead = [{ x: out.at.x, y }];
+    } else {
+      const x = riserX(boxes, upstream.y, y, upstream, { low, high }, entryX);
+      const join = clamp(x, upstream.low, upstream.high);
+      feedFrom = onPipe(frame, upstream.pipe, { x: join, y: upstream.y });
+      lead = [{ x: join, y: upstream.y }, { x, y: upstream.y }, { x, y }];
+      entryX = x;
     }
-  }
+    let bus;
+    if (entryX > low + 0.01 && entryX < high - 0.01) {
+      const left = drops.find((drop) => drop.port.at.x === low);
+      const right = drops.find((drop) => drop.port.at.x === high);
+      bus = pipe(left.port.end, right.port.end, [{ x: low, y }, { x: high, y }]);
+      pipe(feedFrom, onPipe(frame, bus, { x: entryX, y }), lead);
+    } else {
+      const far = drops.reduce((best, drop) => Math.abs(drop.port.at.x - entryX) > Math.abs(best.port.at.x - entryX) ? drop : best);
+      bus = pipe(feedFrom, far.port.end, [...lead, { x: far.port.at.x, y }]);
+    }
+    for (const drop of drops) {
+      if (bus.to.id === drop.target.element.id || bus.from.id === drop.target.element.id) continue;
+      pipe(onPipe(frame, bus, { x: drop.port.at.x, y }), drop.port.end, [{ x: drop.port.at.x, y }]);
+    }
+    upstream = { pipe: bus, y, low: Math.min(entryX, low), high: Math.max(entryX, high) };
+    previousBottom = Math.max(...group.map((entry) => entry.box.y + entry.box.height));
+  });
   return pipes;
 }
 

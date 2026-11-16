@@ -3,7 +3,7 @@
   import { flip } from "svelte/animate";
   import { portal } from "../actions/portal.js";
 
-  let { pages, active, onselect, onadd, onrename, ondelete, onmove, onduplicate, version = "", detail = "", position = "", marked = new Set() } = $props();
+  let { pages, active, onselect, onadd, onrename, ondelete, onmove, onduplicate, ontitlebar = null, version = "", detail = "", position = "", marked = new Set() } = $props();
 
   const DRAG_THRESHOLD = 5;
 
@@ -358,6 +358,9 @@
   <div class="page-menu" role="menu" aria-label="{menu.page.name} options" use:portal style="left: {menu.x}px; top: {menu.y - 4}px">
     <button type="button" role="menuitem" onclick={rename}>Rename</button>
     <button type="button" role="menuitem" onclick={duplicate}>Duplicate</button>
+    {#if ontitlebar}
+      <button type="button" role="menuitem" onclick={() => { const id = menu.page.id; menu = null; ontitlebar(id); }}>{menu.page.header ? "Remove title bar" : "Add title bar"}</button>
+    {/if}
     <button type="button" role="menuitem" disabled={indexOf(menu.page) === 0} onclick={() => move(-1)}>Move left</button>
     <button type="button" role="menuitem" disabled={indexOf(menu.page) === pages.length - 1} onclick={() => move(1)}>Move right</button>
     <button type="button" role="menuitem" class="danger" disabled={pages.length < 2} title={pages.length < 2 ? "The only page can't be deleted" : undefined} onclick={remove}>Delete</button>

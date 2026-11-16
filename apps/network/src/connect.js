@@ -283,6 +283,7 @@ export function connectConfig(shapes, { adapter = "" } = {}){
     text,
     connections: sections.map((section) => section.name),
     registers: new Map(sections.map((section) => [section.name, section.device.params?.symbols ?? []])),
+    topics: new Map(sections.map((section) => [section.device.id, section.name])),
     skipped
   };
 }

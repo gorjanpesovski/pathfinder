@@ -25,6 +25,7 @@ export function createPointer(ctx){
 
   function handleDown(event){
     if (event.button !== 0) return;
+    ctx.closeTitleBar();
 
     if (ctx.calibration) {
       ctx.calibrationDown(event);
@@ -129,7 +130,8 @@ export function createPointer(ctx){
     }
     if (ctx.branchEditing && !isBranch(shape) && shape.branchOf === undefined) ctx.branchEditing = false;
 
-    if (target.dataset.furnitureId !== undefined) {
+    const furnitureFirst = event.altKey || ctx.selectionIds.includes(shape.id) || ctx.selectedParts.some((entry) => entry.roomId === shape.id);
+    if (target.dataset.furnitureId !== undefined && furnitureFirst) {
       const part = { kind: "furniture", roomId: shape.id, id: Number(target.dataset.furnitureId) };
       if (repeatPress(event, `furniture:${shape.id}:${part.id}`)) {
         ctx.selectAlikeParts(part);

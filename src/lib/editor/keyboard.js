@@ -90,6 +90,12 @@ export function createKeyboard(ctx){
       ctx.reversePipes();
       return true;
     }
+    const doorKey = { a: { hinge: "left" }, d: { hinge: "right" }, w: { swing: "in" }, s: { swing: "out" } }[key];
+    if (doorKey && ctx.tool === "select" && ctx.app === "floorplan" && !ctrl && !event.altKey && !event.shiftKey && ctx.doorGroup.length) {
+      event.preventDefault();
+      ctx.updateDoor(doorKey);
+      return true;
+    }
     if (ctx.tool === "place" && !ctrl && key === "r") {
       event.preventDefault();
       ctx.rotatePlacing();
@@ -99,6 +105,7 @@ export function createKeyboard(ctx){
       if (ctx.tool !== "select") ctx.pickTool("select");
       ctx.branchEditing = false;
       ctx.calibration = null;
+      ctx.closeTitleBar();
       ctx.clearSubSelection();
       ctx.renamingId = null;
       return false;
@@ -124,6 +131,11 @@ export function createKeyboard(ctx){
       if (ctx.selectionIds.length > 1) {
         event.preventDefault();
         ctx.deleteSelection();
+        return true;
+      }
+      if (!ctx.selectionIds.length && ctx.selectedLabels.some((key) => key.kind === "thermostat")) {
+        event.preventDefault();
+        ctx.setThermostat(false);
         return true;
       }
     }

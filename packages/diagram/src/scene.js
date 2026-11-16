@@ -27,9 +27,9 @@ function withBase(args, prefix, name){
   return base ? { ...args, base } : args;
 }
 
-function elementArgs(element, prefix){
+function elementArgs(element, prefix, bases){
   const spec = HYDRONIC_ELEMENTS[element.type];
-  if (spec?.device) return deviceArgs(element);
+  if (spec?.device) return deviceArgs(element, bases?.get(element.id));
   if (spec?.generic) return withBase({ name: element.name ?? "", font_size: genericFont(element) }, prefix, element.variable);
   if (spec?.electric) return {};
   const args = withBase({}, prefix, element.variable);
@@ -44,10 +44,11 @@ export function genericFont(element){
   return element.fontSize > 0 ? element.fontSize : HYDRONIC_ELEMENTS[element.type]?.fontSize ?? 24;
 }
 
-export function deviceArgs(element){
+export function deviceArgs(element, base = null){
   const spec = HYDRONIC_ELEMENTS[element.type];
   const args = { ime_naprave: element.name ?? "" };
   if (spec.device !== "hub") args.ip = spec.device === "rtu" ? `ID ${element.params?.slave ?? 1}` : element.params?.ip ?? "";
+  if (base) args.base = base;
   return args;
 }
 
@@ -248,14 +249,14 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
       height: upright.height,
       rotation: rotationOf(element),
       mirror: element.mirror?.x || element.mirror?.y ? { x: !!element.mirror.x, y: !!element.mirror.y } : null,
-      args: elementArgs(element, style.nodePrefix),
+      args: elementArgs(element, style.nodePrefix, style.deviceBases),
       variable: element.variable ?? null,
       variables: Object.values(element.addressVariables ?? {}).filter(Boolean)
     };
     const spec = HYDRONIC_ELEMENTS[element.type];
     items.push(spec.electric ? { kind: "electric", ...base, svg: electricSvg(element, refsOf(element)) }
       : spec.branch ? { kind: "branch", ...base, element, parts: branchHeaderParts(element) }
-      : spec.generic ? { kind: "generic", ...base, x: element.x, y: element.y, name: element.name ?? "", fontSize: genericFont(element), plain: element.exportAs === "plain" }
+      : spec.generic ? { kind: "generic", ...base, x: element.x, y: element.y, name: element.name ?? "", fontSize: genericFont(element), plain: element.exportAs === "plain", page: element.page ?? "" }
       : spec.device ? { kind: "device", ...base, device: spec.device, x: element.x, y: element.y, name: element.name ?? "", address: base.args.ip ?? "" }
       : { kind: "icon", ...base });
   }

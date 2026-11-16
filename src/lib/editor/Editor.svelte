@@ -21,13 +21,16 @@
   import RichTextEditor from "@pathfinder/core/components/RichTextEditor.svelte";
   import PenPreview from "@pathfinder/floorplan/components/PenPreview.svelte";
   import { maxCornerRadius } from "@pathfinder/core/tools/polygon.js";
-  import { isRoomTool, roomKindLabel, roomLabelPoint, ROOM_STYLE, thermostatRect, thermostatGlobalScale } from "@pathfinder/floorplan/rooms.js";
+  import { isRoomTool, roomKindLabel, roomLabelPoint, ROOM_STYLE, thermostatRect, thermostatGlobalScale, INFO_DISPLAY, thermostatPath, thermostatBase } from "@pathfinder/floorplan/rooms.js";
   import { History } from "@pathfinder/core/history.svelte.js";
   import { ROOM_CATEGORIES, defaultCategoryColors } from "@pathfinder/floorplan/categories.js";
   import { maxDoorWidth, minDoorWidth, DOOR_ELEMENTS, isDoorElement } from "@pathfinder/floorplan/doors.js";
   import { DEFAULT_UNITS_PER_METRE, offScale } from "@pathfinder/floorplan/scale.js";
   import DoorLayer from "@pathfinder/floorplan/components/DoorLayer.svelte";
   import ImageLayer from "@pathfinder/core/components/ImageLayer.svelte";
+  import TitleBarLayer from "@pathfinder/core/components/TitleBarLayer.svelte";
+  import { TITLE_BUTTON_TYPES, titleBarSettings, buttonIcon } from "@pathfinder/core/titleBar.js";
+  import { createTitleBar, titleBarFrame, TITLE_APPS } from "$lib/editor/titleBar.svelte.js";
   import TransformFrame from "@pathfinder/core/components/TransformFrame.svelte";
   import { scaling } from "@pathfinder/diagram/transform.js";
   import { FURNISHABLE } from "@pathfinder/floorplan/populate.js";
@@ -41,14 +44,15 @@
   import { appById, GENERAL_TOOLS } from "$lib/editor/apps.js";
   import HydronicLayer from "@pathfinder/diagram/components/HydronicLayer.svelte";
   import PageTabs from "@pathfinder/core/components/PageTabs.svelte";
-  import { HYDRONIC_ELEMENTS, HYDRONIC_STYLE, DEFAULT_MEDIUM, DEFAULT_PROTOCOL, DEFAULT_WIRE, familyOf, mediumOf, isHydronicType, isInlineType, isDeviceType, hydronicLabel } from "@pathfinder/diagram/elements.js";
+  import { GENERIC_EXPORTS, HYDRONIC_ELEMENTS, HYDRONIC_STYLE, DEFAULT_MEDIUM, DEFAULT_PROTOCOL, DEFAULT_WIRE, familyOf, mediumOf, isHydronicType, isInlineType, isDeviceType, hydronicLabel } from "@pathfinder/diagram/elements.js";
   import { isBranch, ownedPipes, branchPipeIds } from "@pathfinder/diagram/branch.js";
   import DeviceBatch from "@pathfinder/network/components/DeviceBatch.svelte";
   import RegisterEditor from "@pathfinder/network/components/RegisterEditor.svelte";
   import { readoutLayout, readoutSpec } from "@pathfinder/diagram/readout.js";
   import { endpointPose, manhattanRoute, computeRoutes, cornerLegs, routePoint, sameEnd, endOf } from "@pathfinder/diagram/route.js";
   import { HYDRONIC_SPRITE, ICON_SIZES } from "@pathfinder/diagram/iconSprite.js";
-  import { PGD_TAGS } from "@pathfinder/hydronic/pgd.js";
+  import { PGD_TAGS, pgdPageName } from "@pathfinder/hydronic/pgd.js";
+  import { ROUND_ICONS, ROUND_ICON_NAMES, roundIconTile } from "@pathfinder/core/roundIcons.js";
   import { targetsOf } from "@pathfinder/diagram/target.js";
   import HeaderMenu from "@pathfinder/core/components/HeaderMenu.svelte";
   import Modal from "@pathfinder/core/components/Modal.svelte";
@@ -63,6 +67,8 @@
   import ProjectCrumb from "@pathfinder/core/components/ProjectCrumb.svelte";
   import IoView from "@pathfinder/hydronic/components/IoView.svelte";
   import ConnectExport from "@pathfinder/network/components/ConnectExport.svelte";
+  import ObjectsExport from "@pathfinder/network/components/ObjectsExport.svelte";
+  import { OBJECT_CSV_DEFAULTS } from "@pathfinder/network/objectsCsv.js";
   import WiringActions from "@pathfinder/wiring/components/WiringActions.svelte";
   import WiringList from "@pathfinder/wiring/components/WiringList.svelte";
   import { emptyControl } from "@pathfinder/wiring/control.js";
@@ -265,7 +271,20 @@
     get pgdPrefix(){ return pgdPrefix; },
     set pgdPrefix(value){ pgdPrefix = value; },
     get exportTargets(){ return exportTargets; },
+    get titleBarConfig(){ return titleBarConfig; },
+    set titleBarConfig(value){ titleBarConfig = value; },
+    get titleBar(){ return titleBar; },
+    get titleBarPicker(){ return titleBarPicker; },
+    set titleBarPicker(value){ titleBarPicker = value; },
+    get titleBarSelected(){ return titleBarSelected; },
+    set titleBarSelected(value){ titleBarSelected = value; },
+    get titleBarEditing(){ return titleBarEditing; },
+    set titleBarEditing(value){ titleBarEditing = value; },
     set exportTargets(value){ exportTargets = value; },
+    get connectBase(){ return connectBase; },
+    set connectBase(value){ connectBase = value; },
+    get connectFolder(){ return connectFolder; },
+    set connectFolder(value){ connectFolder = value; },
     get pgdFloat(){ return pgdFloat; },
     get flowColours(){ return flowColours; },
     set flowColours(value){ flowColours = value; },
@@ -383,16 +402,17 @@
   const { commitText, cancelText, editSelectedText, setTextStyle } = Object.assign(ctx, createText(ctx));
   const { startPlacing, rotatePlacing } = Object.assign(ctx, createPlacement(ctx));
   const { pageShapes, selectPage, addPage, movePage, duplicatePage, renamePage, deletePage, switchApp } = Object.assign(ctx, createPages(ctx));
+  const { closeTitleBar, toggleTitleBar, editTitle, setTitle, openSlot, addTitleButton, pickTitleButton, setTitleButton, moveTitleButton, titleButtonPlace, removeTitleButton } = Object.assign(ctx, createTitleBar(ctx));
   const { confirmSave, currentDocument, projectHash, autosaveToFile, resumeAutosave, setAutosaveFile, saveProject, saveProjectAs, downloadProject, importPages, newProject, openDrawing, renameProject, clearAll, startProject, queueAutosave, untitledName } = Object.assign(ctx, createProject(ctx));
   const { handleKeydown } = Object.assign(ctx, createKeyboard(ctx));
   const { startExport, confirmAtvise } = Object.assign(ctx, createExports(ctx));
-  const { cornerCurved, edgeHiddenState, hideEdges, setShapeKind, showRoomNames, setLabelSize, setCornerRadius, pointGroup, thermostatState, leaderState, setThermostatLeader, setThermostat, setThermostatSize, resolvePart, partBox, removeParts, commonCategory, setCategory, placeDoors, updateDoor, removeDoor, furnishSelected, clearFurniture, furnishOffices, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, startCalibration, cancelCalibration, commitCalibration, resizeDoorsAndFurniture, setRoomName, commitRename, commitRoomName } = Object.assign(ctx, createFloorplan(ctx));
+  const { cornerCurved, edgeHiddenState, hideEdges, setShapeKind, showRoomNames, setLabelSize, setLabelRotation, setCornerRadius, pointGroup, thermostatState, leaderState, setThermostatLeader, setThermostat, setThermostatSize, setThermostatLink, resolvePart, partBox, removeParts, commonCategory, setCategory, placeDoors, updateDoor, removeDoor, furnishSelected, clearFurniture, furnishOffices, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, startCalibration, cancelCalibration, commitCalibration, resizeDoorsAndFurniture, setRoomName, setRoomSubtitle, numberRooms, commitRename, commitRoomName } = Object.assign(ctx, createFloorplan(ctx));
   const { routeBox, pipeTargetAt, setPipeWidth, setMedium, reversePipes, tidyPipes, pipeLayer } = Object.assign(ctx, createPipes(ctx));
   const { setFittingReadout, setMeterReadout, resetReadoutPosition, setFittingName, setReadoutScale, setFittingScale, setFittingNameSize, turnFitting, flipFitting, commitFittingRename } = Object.assign(ctx, createFittings(ctx));
-  const { selectedElements, setElementSize, toggleTankProbe, setPanelStyle, setGenericExport, setNameSize, centred, resetElementSize, rotateElements, hydronicPlacement, commitElementRename } = Object.assign(ctx, createElements(ctx));
+  const { selectedElements, setElementSize, toggleTankProbe, setPanelStyle, setGenericExport, setGenericPage, setNameSize, centred, resetElementSize, rotateElements, hydronicPlacement, commitElementRename } = Object.assign(ctx, createElements(ctx));
   const { setBranchName, setBranchParam, drawnBranchIds, syncIoBranches, addIoBranch, updateIoBranch, removeIoBranch, linkBranch } = Object.assign(ctx, createBranches(ctx));
   const { addVariables, linkVariable, variableOver, variableLeave, variableDrop } = Object.assign(ctx, createVariableLinks(ctx));
-  const { copyPgd, downloadPgdImages } = Object.assign(ctx, createPgdExport(ctx));
+  const { copyPgd, downloadPgdPages, downloadPgdImages } = Object.assign(ctx, createPgdExport(ctx));
   const { exportMasksInto, exportMasksNew } = Object.assign(ctx, createMasksExport(ctx));
   const { commitDescription, connectSelected, saveRegisters, addDevices, setDeviceParam } = Object.assign(ctx, createNetwork(ctx));
   const { showSheet, drawPowerPages, listFields, editFromDrawing, resetFromDrawing, generateWiring, printWiring, exportDxf, pickIoSource } = Object.assign(ctx, createWiring(ctx));
@@ -566,6 +586,7 @@
       canDistribute: selectedPointCount >= 3 || (selectedPointCount < 2 && unitCount + fittingGroup.length >= 3),
       alignTarget: selectedPointCount >= 2 ? "each other" : unitCount === 1 && fittingGroup.length === 0 ? "the display" : "the selection",
       grouped: selectionIds.length > 1 && unitCount === 1,
+      rooms: selectedShapes.filter((entry) => entry.kind === "room").length,
       canGroup: unitCount >= 2,
       canUngroup: selectedShapes.some((entry) => entry.groupId),
       thermostat: thermostatState(selectedShapes),
@@ -583,6 +604,7 @@
         ? (selectedShapes.every((entry) => entry.kind === "floor") ? "floor" : selectedShapes.every((entry) => entry.kind === "room") ? "room" : "mixed")
         : null,
       labelSize: commonValue(selectedShapes.filter((entry) => entry.kind === "room").map((entry) => entry.labelSize ?? roomStyle.labelSize)),
+      labelRotation: commonValue(selectedShapes.filter((entry) => entry.kind === "room").map((entry) => entry.labelRotation ?? 0)),
       wallEdges: activeEdges.filter((key) => ["room", "floor"].includes(shapeById(key.id)?.kind)).length,
       edgesHidden: edgeHiddenState(),
       pipeCount: pipes.length,
@@ -693,7 +715,7 @@
   let roomLabelOptions = $derived.by(() => {
     if (app !== "floorplan" || selectionIds.length) return null;
     const rooms = selectedLabels.filter((key) => key.kind === "room").map((key) => shapeById(key.shapeId)).filter(Boolean);
-    return rooms.length ? { count: rooms.length, labelSize: commonValue(rooms.map((room) => room.labelSize ?? roomStyle.labelSize)) } : null;
+    return rooms.length ? { count: rooms.length, labelSize: commonValue(rooms.map((room) => room.labelSize ?? roomStyle.labelSize)), labelRotation: commonValue(rooms.map((room) => room.labelRotation ?? 0)) } : null;
   });
 
   let thermostatOptions = $derived.by(() => {
@@ -707,7 +729,13 @@
       size: commonValue(rooms.map((room) => Math.round(thermostatRect(room, roomStyle, shared).scale * 100))),
       manual: rooms.some((room) => room.thermostatScale > 0),
       leader: leaderState(rooms),
-      nameShown: named === 0 ? "none" : named === rooms.length ? "all" : "mixed"
+      nameShown: named === 0 ? "none" : named === rooms.length ? "all" : "mixed",
+      href: commonValue(rooms.map((room) => room.thermostatHref || INFO_DISPLAY.path)),
+      path: commonValue(rooms.map(thermostatPath)),
+      suffix: commonValue(rooms.map((room) => room.thermostatSuffix ?? "")),
+      suffixText: commonValue(rooms.map((room) => room.thermostatSuffixText ?? "")),
+      base: rooms.length === 1 ? thermostatBase(rooms[0]) : null,
+      defaultHref: INFO_DISPLAY.path
     };
   });
 
@@ -771,6 +799,14 @@
   let nodePrefix = $state("");
   let pgdPrefix = $state(PGD_TAGS.prefix);
   let exportTargets = $state(targetsOf(null));
+  let connectBase = $state({ source: OBJECT_CSV_DEFAULTS.source, namespace: OBJECT_CSV_DEFAULTS.namespace });
+  let connectFolder = $state("");
+  let titleBarConfig = $state(titleBarSettings(null));
+  let titleBarPicker = $state(null);
+  let titleBarSelected = $state(null);
+  let titleButtonWidth = $state(300);
+  let titleButtonHeight = $state(0);
+  let titleBarEditing = $state(false);
   let pgdFloat = $state(PGD_TAGS.float);
   let flowColours = $state(false);
   let freshPipes = $state([]);
@@ -928,6 +964,32 @@
   const PAGED_APPS = ["floorplan", "hydronic", "network"];
   let pageSets = $state({});
   let pageSet = $derived(PAGED_APPS.includes(app) ? pageSets[app] ?? null : null);
+  let activePage = $derived(pageSet?.list.find((page) => page.id === pageSet.active) ?? null);
+  let titleBar = $derived(titleBarFrame(app, activePage?.header ?? null, titleBarConfig, { width: canvasWidth, height: canvasHeight }));
+  function focusTitle(node){
+    const timer = setTimeout(() => {
+      node.focus();
+      node.select();
+    }, 0);
+    return { destroy: () => clearTimeout(timer) };
+  }
+
+  let titleScreen = $derived.by(() => {
+    if (!titleBar) return null;
+    viewport.zoom;
+    viewport.x;
+    viewport.y;
+    const at = (x, y) => viewport.toScreen({ x, y });
+    const inside = (point) => ({ ...point, x: Math.min(Math.max(point.x, 118), Math.max(118, viewport.width - 118)) });
+    const { layout } = titleBar;
+    const selected = layout.buttons.find((entry) => entry.button.id === titleBarSelected) ?? null;
+    const slot = layout.slots.find((entry) => entry.side === titleBarPicker) ?? null;
+    return {
+      title: inside(at(layout.title.x, layout.centre + layout.title.size * 0.7)),
+      button: selected ? { ...selected, place: titleButtonPlace(selected.button.id), box: { left: at(selected.x, selected.y).x, right: at(selected.x + selected.size, selected.y).x, top: at(selected.x, selected.y).y } } : null,
+      picker: slot ? { side: slot.side, anchor: inside(at(slot.x, slot.y + layout.buttonSize * 0.35)) } : null
+    };
+  });
   let ioPoints = $state([]);
   let ioOthers = $state([]);
   let ioBranchList = $state([]);
@@ -989,10 +1051,11 @@
 
   const SETTINGS_SECTIONS = [
     { label: "Options", items: [{ id: "canvas", label: "Canvas" }, { id: "shapes", label: "Shapes" }] },
-    { label: "Views", items: [{ id: "floorplan", label: "Floor plan" }, { id: "hydronic", label: "Hydronic station" }, { id: "wiring", label: "Wiring diagram" }] }
+    { label: "Views", items: [{ id: "floorplan", label: "Floor plan" }, { id: "hydronic", label: "Hydronic station" }, { id: "network", label: "Topology" }, { id: "wiring", label: "Wiring diagram" }] }
   ];
 
   let connectOpen = $state(false);
+  let objectsOpen = $state(false);
   let variablesOpen = $state(false);
   let linksOpen = $state(false);
   let flowOpen = $state(false);
@@ -1068,8 +1131,23 @@
     if (elements.length !== 1 || fittingGroup.length) return null;
     const element = elements[0];
     const spec = HYDRONIC_ELEMENTS[element.type];
-    if (!spec || spec.device || spec.electric || spec.panel) return null;
+    if (!spec || spec.device || spec.electric || spec.panel || spec.generic) return null;
     return { target: element, title: element.name || spec.label, slots: elementSlots(element) };
+  });
+
+  let canvasPressed = $state(false);
+  let genericWidth = $state(326);
+  let genericHeight = $state(0);
+  let genericPanel = $derived.by(() => {
+    if (app !== "hydronic" || tool !== "select" || canvasPressed || fittingGroup.length || selectedShapes.length !== 1) return null;
+    const element = selectedShapes[0];
+    if (element?.kind !== "equipment" || !HYDRONIC_ELEMENTS[element.type]?.generic) return null;
+    viewport.zoom;
+    viewport.x;
+    viewport.y;
+    const a = viewport.toScreen({ x: element.x, y: element.y });
+    const b = viewport.toScreen({ x: element.x + element.width, y: element.y + element.height });
+    return { element, box: { left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y) } };
   });
 
   let wiringOpen = $state(false);
@@ -1101,10 +1179,12 @@
   let exportItems = $derived([
     app !== "electrical" ? { label: app === "floorplan" ? "Copy SVG" : "Copy SVG…", hint: "atvise SVG of this page, to the clipboard", disabled: shapes.length === 0, onclick: startExport } : null,
     currentApp.exports.includes("pgd") ? { label: "Copy pGD page", hint: "pGD page code (wgtPage), to the clipboard", disabled: shapes.length === 0, onclick: copyPgd } : null,
-    currentApp.exports.includes("pgd") ? { label: "Download pGD images", hint: "Images this page uses, for the project's images folder", disabled: shapes.length === 0, onclick: downloadPgdImages } : null,
+    currentApp.exports.includes("pgd") ? { label: "Download pGD pages", hint: "Every page as its own .jmx file, named after the page", onclick: downloadPgdPages } : null,
+    currentApp.exports.includes("pgd") ? { label: "Download pGD images", hint: "Images from all pages, for the project's images folder", onclick: downloadPgdImages } : null,
     app === "hydronic" ? { label: "pGD1 masks into a worksheet…", hint: "Pick your 02_Main.otws; ONOFF, SET and INFO masks from all pages replace the earlier Pathfinder ones", disabled: pageShapes("hydronic").length === 0, onclick: exportMasksInto } : null,
     app === "hydronic" ? { label: "pGD1 masks, new 02_Main.otws", hint: "The T3 terminal template with ONOFF, SET and INFO masks from all pages", disabled: pageShapes("hydronic").length === 0, onclick: exportMasksNew } : null,
     app === "network" ? { label: "atvise connect configuration…", hint: "Modbus connections for all topology pages", disabled: pageShapes("network").length === 0, onclick: () => connectOpen = true } : null,
+    app === "network" ? { label: "atvise objects (CSV)…", hint: "Object instances with every register mirrored, for CSVImport in the builder", disabled: shapes.length === 0, onclick: () => objectsOpen = true } : null,
     app === "electrical" ? { label: "Print / Save as PDF", hint: "Choose Save as PDF in the print dialog", disabled: !shapes.some((shape) => shape.kind === "equipment"), onclick: printWiring } : null,
     app === "electrical" ? { label: "Download DXF", hint: "All pages in one drawing, in millimetres, for AutoCAD and other CAD tools", disabled: !shapes.some((shape) => shape.kind === "equipment"), onclick: exportDxf } : null
   ]);
@@ -1701,6 +1781,289 @@
     z-index: 3;
   }
 
+  .title-popover {
+    position: absolute;
+    z-index: 7;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 200px;
+    padding: 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #ffffff;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+    transform: translateX(-50%);
+    font-size: 12px;
+    color: #0f172a;
+  }
+
+  .title-popover-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .title-popover-head {
+    font-weight: 600;
+  }
+
+  .title-popover-label {
+    margin-top: 4px;
+    font-size: 11px;
+    color: #64748b;
+  }
+
+  .title-popover-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .title-popover-list button,
+  .title-popover-close {
+    padding: 6px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    font-family: inherit;
+    font-size: 12px;
+    color: #334155;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .title-popover-list button:hover {
+    background: #f1f5f9;
+  }
+
+  .tb-panel {
+    position: absolute;
+    z-index: 7;
+    width: 300px;
+    box-sizing: content-box;
+    padding: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #ffffff;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.18);
+    font-size: 12.5px;
+    color: #0f172a;
+  }
+
+  .tb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .tb-title {
+    font-family: 'Sora', 'IBM Plex Sans', 'Segoe UI', Arial, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .tb-close {
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    font-size: 18px;
+    line-height: 1;
+    color: #64748b;
+    cursor: pointer;
+  }
+
+  .tb-close:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+
+  .tb-options {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 10px;
+  }
+
+  .tb-name {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #64748b;
+  }
+
+  .tb-options input[type="text"] {
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    font: inherit;
+    font-size: 12.5px;
+    color: #0f172a;
+    box-sizing: border-box;
+  }
+
+  .tb-options input[type="text"]:focus {
+    outline: none;
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+  }
+
+  .tb-segmented {
+    display: inline-flex;
+    justify-self: start;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    overflow: hidden;
+  }
+
+  .tb-segmented button {
+    height: 24px;
+    padding: 0 9px;
+    border: none;
+    background: #ffffff;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #475569;
+    cursor: pointer;
+  }
+
+  .tb-segmented button + button {
+    border-left: 1px solid #cbd5e1;
+  }
+
+  .tb-segmented button:hover:not(:disabled) {
+    background: #eff6ff;
+    color: #1d4ed8;
+  }
+
+  .tb-segmented button:disabled {
+    color: #cbd5e1;
+    cursor: default;
+  }
+
+  .tb-segmented button.on {
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px #93c5fd;
+  }
+
+  .tb-size {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tb-options .tb-size input[type="number"] {
+    width: 72px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    font: inherit;
+    font-size: 12.5px;
+    box-sizing: border-box;
+  }
+
+  .tb-icon-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .tb-icon-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 28px);
+    gap: 4px;
+  }
+
+  .tb-icon {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #334155;
+    cursor: pointer;
+  }
+
+  .tb-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .tb-icon:hover {
+    border-color: #93c5fd;
+  }
+
+  .tb-icon.on {
+    border-color: #2563eb;
+    background: #eff6ff;
+    color: #1d4ed8;
+  }
+
+  .tb-note {
+    font-size: 12px;
+    color: #64748b;
+  }
+
+  .tb-remove {
+    width: 100%;
+    height: 30px;
+    margin-top: 14px;
+    border: 1px solid #fecaca;
+    border-radius: 6px;
+    background: #ffffff;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #b91c1c;
+    cursor: pointer;
+  }
+
+  .tb-remove:hover {
+    background: #fef2f2;
+  }
+
+  .title-popover-input {
+    height: 30px;
+    padding: 4px 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 13px;
+  }
+
+  .title-popover-size {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .title-popover-size input {
+    width: 64px;
+    height: 28px;
+    padding: 2px 6px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 12px;
+  }
+
+  .title-popover-close {
+    padding: 0 6px;
+    font-size: 16px;
+    line-height: 1;
+  }
+
   .branch-banner {
     position: absolute;
     top: 12px;
@@ -2261,7 +2624,9 @@
 </svelte:head>
 
 <svelte:window onkeydown={handleKeydown} onpaste={handlePaste}
-               oncopy={handleCopy} oncut={handleCut}/>
+               oncopy={handleCopy} oncut={handleCut}
+               onpointerdown={(e) => { if (!e.target.closest?.(".tb-panel")) canvasPressed = true; }}
+               onpointerup={() => canvasPressed = false} onpointercancel={() => canvasPressed = false}/>
 
 {@html HYDRONIC_SPRITE}
 
@@ -2429,7 +2794,7 @@
                    onsnap={(value) => snapToGrid = value} ontarget={(value) => targetChoice = value}
                   
                    door={doorOptions} oncategory={setCategory} ondoor={updateDoor} ondoorremove={removeDoor}
-                   onthermostat={setThermostat} onleader={setThermostatLeader} roomlabels={roomLabelOptions} thermostats={thermostatOptions} onthermostatsize={setThermostatSize}
+                   onthermostat={setThermostat} onleader={setThermostatLeader} roomlabels={roomLabelOptions} thermostats={thermostatOptions} onthermostatsize={setThermostatSize} onthermostatlink={setThermostatLink}
                    onopacity={setImageOpacity} onfitimage={fitImage} onsetscale={app === "floorplan" ? startCalibration : null}
                    furniture={furnitureOptions} onfurnish={furnishSelected} onclearfurniture={clearFurniture}
                    onfurniturerotate={rotateFurniture} onfurnitureremove={removeFurniture}
@@ -2444,8 +2809,10 @@
                    onelementrotate={rotateElements} onelementsize={setElementSize} ontankprobe={toggleTankProbe} ongenericexport={setGenericExport} onpanelstyle={setPanelStyle}
                    groups={selectionGroups} onnamesize={setNameSize} onfittingnamesize={setFittingNameSize} onreadoutscale={setReadoutScale} onfittingname={setFittingName}
                    onradius={setCornerRadius}
-                   parts={partOptions} onpartsremove={removeParts} onkind={setShapeKind} onlabelsize={setLabelSize} onhideedges={hideEdges} onshowname={showRoomNames}
-                   onname={(value) => selectedShape && setRoomName(selectedShape, value)}/>
+                   parts={partOptions} onpartsremove={removeParts} onkind={setShapeKind} onlabelsize={setLabelSize} onlabelrotation={setLabelRotation} onhideedges={hideEdges} onshowname={showRoomNames}
+                   onname={(value) => selectedShape && setRoomName(selectedShape, value)}
+                   onsubtitle={(value) => selectedShape && setRoomSubtitle(selectedShape, value)}
+                   onnumberrooms={numberRooms}/>
     </div>
 
     <div class="svg-container" bind:clientWidth={viewport.width} bind:clientHeight={viewport.height}>
@@ -2485,6 +2852,7 @@
         {/if}
         <rect x="0" y="0" width={boardWidth} height={boardHeight} fill="none"
               stroke="#94A3B8" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none"/>
+
         {#if electricBoard}
           <g pointer-events="none">{@html sheetsSvg(electricBoard.pages, electricBoard.used, sheetMeta, paper)}</g>
         {/if}
@@ -2570,6 +2938,11 @@
         <RoomLabelLayer {shapes} zoom={viewport.zoom} style={roomStyle} labelsMovable={tool === "select"} {selectedLabels}
                         interactive={tool === "select"}/>
 
+        {#if titleBar}
+          <TitleBarLayer bar={titleBar} interactive={tool === "select"} selected={titleBarSelected} editing={false}
+                         ontitle={editTitle} onslot={openSlot} onbutton={pickTitleButton}/>
+        {/if}
+
         {#if draft?.kind === "pen"}
           <PenPreview {draft} {cursor} zoom={viewport.zoom} color={draft.target === "wall" ? wallStroke : draft.target === "floor" ? floorStroke : roomStroke}/>
         {/if}
@@ -2622,6 +2995,131 @@
           <strong>Set scale</strong>
           <span>{calibration.to ? "Type the real length in metres · Enter applies" : calibration.from ? "Click the other end" : "Click one end of a length you know, such as a dimensioned wall"}</span>
           <button type="button" onclick={cancelCalibration}>Cancel <kbd>Esc</kbd></button>
+        </div>
+      {/if}
+
+      {#if titleBarEditing && titleScreen && activePage?.header}
+        <div class="title-popover" style="left: {titleScreen.title.x}px; top: {titleScreen.title.y + 8}px">
+          <div class="title-popover-row">
+            <span class="title-popover-head">Page title</span>
+            <button type="button" class="title-popover-close" aria-label="Close" onclick={() => titleBarEditing = false}>&times;</button>
+          </div>
+          <input class="title-popover-input" type="text" aria-label="Page title" value={activePage.header.title} use:focusTitle
+                 oninput={(e) => setTitle({ title: e.currentTarget.value })}
+                 onkeydown={(e) => { if (e.key === "Enter" || e.key === "Escape") titleBarEditing = false; }}>
+          <label class="title-popover-size">
+            <span class="title-popover-label">Size</span>
+            <input type="number" min="6" max="200" step="1" value={activePage.header.titleSize ?? 40}
+                   oninput={(e) => { const next = e.currentTarget.valueAsNumber; if (next >= 6) setTitle({ titleSize: next }); }}>
+            <span class="title-popover-label">px</span>
+          </label>
+        </div>
+      {/if}
+
+      {#if titleScreen?.picker}
+        <div class="title-popover" style="left: {titleScreen.picker.anchor.x}px; top: {titleScreen.picker.anchor.y + 8}px">
+          <span class="title-popover-head">Add a button on the {titleScreen.picker.side}</span>
+          <div class="title-popover-list">
+            {#each TITLE_BUTTON_TYPES as option (option.id)}
+              <button type="button" onclick={() => addTitleButton(titleScreen.picker.side, option.id)}>{option.label}</button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if titleScreen?.button}
+        {@const entry = titleScreen.button}
+        {@const icon = buttonIcon(entry.button)}
+        {@const roomRight = entry.box.right + 12 + titleButtonWidth <= viewport.width - 8}
+        <div class="tb-panel" bind:offsetHeight={titleButtonHeight} bind:offsetWidth={titleButtonWidth}
+             style="left: {roomRight ? entry.box.right + 12 : Math.max(8, entry.box.left - 12 - titleButtonWidth)}px; top: {Math.max(8, Math.min(entry.box.top, viewport.height - titleButtonHeight - 8))}px">
+          <div class="tb-head">
+            <span class="tb-title">Title button</span>
+            <button type="button" class="tb-close" aria-label="Close" onclick={() => titleBarSelected = null}>&times;</button>
+          </div>
+          <div class="tb-options">
+            <span class="tb-name">Type</span>
+            <div class="tb-segmented">
+              {#each TITLE_BUTTON_TYPES as option (option.id)}
+                <button type="button" class:on={(entry.button.type === "close") === (option.id === "close")}
+                        onclick={() => setTitleButton(entry.button.id, option.id === "close" ? { type: "close" } : { type: "round", icon: icon ?? "Settings" })}>{option.label}</button>
+              {/each}
+            </div>
+            {#if icon}
+              <span class="tb-name">Icon</span>
+              <div class="tb-icon-field">
+                <div class="tb-icon-grid">
+                  {#each ROUND_ICON_NAMES as name (name)}
+                    {@const shape = ROUND_ICONS[name]}
+                    <button type="button" class="tb-icon" class:on={icon === name} title={name} aria-label={name}
+                            onclick={() => setTitleButton(entry.button.id, { type: "round", icon: name })}>
+                      <svg viewBox="0 0 121 121" aria-hidden="true">
+                        <path d={shape.d} fill="currentColor" fill-rule={shape.rule ?? "nonzero"} transform={roundIconTile(name)}/>
+                      </svg>
+                    </button>
+                  {/each}
+                </div>
+                <span class="tb-note">{icon}</span>
+              </div>
+            {/if}
+            <span class="tb-name">Size</span>
+            <div class="tb-size">
+              <input type="number" aria-label="Button size" min="16" max="400" step="1" placeholder={String(titleBarConfig.buttonSize)} value={entry.button.size ?? ""}
+                     oninput={(e) => { const next = e.currentTarget.valueAsNumber; setTitleButton(entry.button.id, { size: Number.isFinite(next) && next >= 16 ? next : undefined }); }}>
+              <span class="tb-note">px{entry.button.size ? "" : " (default)"}</span>
+            </div>
+            <span class="tb-name">Side</span>
+            <div class="tb-segmented">
+              <button type="button" class:on={entry.button.side === "left"} onclick={() => setTitleButton(entry.button.id, { side: "left" })}>Left</button>
+              <button type="button" class:on={entry.button.side === "right"} onclick={() => setTitleButton(entry.button.id, { side: "right" })}>Right</button>
+            </div>
+            <span class="tb-name">Order</span>
+            <div class="tb-segmented">
+              <button type="button" disabled={entry.place?.first} onclick={() => moveTitleButton(entry.button.id, -1)}>Move left</button>
+              <button type="button" disabled={entry.place?.last} onclick={() => moveTitleButton(entry.button.id, 1)}>Move right</button>
+            </div>
+            <span class="tb-name">Opens page</span>
+            <input type="text" aria-label="Opens page" list="title-pages" placeholder="c.touch page, or none" value={entry.button.page ?? ""}
+                   oninput={(e) => setTitleButton(entry.button.id, { page: e.currentTarget.value })}>
+            <datalist id="title-pages">
+              {#each pageSets[app]?.list ?? [] as page (page.id)}
+                <option value={pgdPageName(page.name)}>{page.name}</option>
+              {/each}
+            </datalist>
+          </div>
+          <button type="button" class="tb-remove" onclick={() => removeTitleButton(entry.button.id)}>Remove button</button>
+        </div>
+      {/if}
+
+      {#if genericPanel}
+        {@const element = genericPanel.element}
+        {@const box = genericPanel.box}
+        {@const roomRight = box.right + 12 + genericWidth <= viewport.width - 8}
+        <div class="tb-panel" bind:offsetHeight={genericHeight} bind:offsetWidth={genericWidth}
+             style="left: {roomRight ? box.right + 12 : Math.max(8, box.left - 12 - genericWidth)}px; top: {Math.max(8, Math.min(box.top, viewport.height - genericHeight - 8))}px">
+          <div class="tb-head">
+            <span class="tb-title">Generic element</span>
+            <button type="button" class="tb-close" aria-label="Close" onclick={() => selectedIds = []}>&times;</button>
+          </div>
+          <div class="tb-options">
+            <span class="tb-name">Text</span>
+            <input type="text" aria-label="Text" value={element.name ?? ""} oninput={(e) => element.name = e.currentTarget.value}>
+            <span class="tb-name">Export as</span>
+            <div class="tb-segmented">
+              {#each GENERIC_EXPORTS as option (option.id)}
+                <button type="button" class:on={(element.exportAs ?? "button") === option.id} onclick={() => setGenericExport(option.id)}>{option.label}</button>
+              {/each}
+            </div>
+            <span class="tb-name">Opens page</span>
+            <input type="text" aria-label="Opens page" list="generic-pages" placeholder="c.touch page, or none" value={element.page ?? ""}
+                   oninput={(e) => setGenericPage(e.currentTarget.value)}>
+            <datalist id="generic-pages">
+              {#each pageSets[app]?.list ?? [] as page (page.id)}
+                <option value={pgdPageName(page.name)}>{page.name}</option>
+              {/each}
+            </datalist>
+          </div>
+          <button type="button" class="tb-remove" onclick={deleteSelected}>Remove element</button>
         </div>
       {/if}
 
@@ -2712,7 +3210,7 @@
 
     {#if pageSet && !ioVisible}
       <PageTabs pages={pageSet.list} active={pageSet.active} onselect={selectPage} onadd={addPage} onrename={renamePage} ondelete={deletePage}
-                onmove={movePage} onduplicate={duplicatePage} version={appVersion} detail={versionDetail}
+                onmove={movePage} onduplicate={duplicatePage} ontitlebar={TITLE_APPS.includes(app) ? toggleTitleBar : null} version={appVersion} detail={versionDetail}
                 marked={markedPages} position={cursor ? `${draft ? `${draft.start.x}, ${draft.start.y} → ` : ""}${cursor.x}, ${cursor.y}` : ""}/>
     {/if}
   </div>
@@ -2799,6 +3297,14 @@
             {@render settingRow("Canvas size", "Width and height of the drawing area in pixels. Exports use this size.", sizeControl)}
             {@render colorRow("Background", "Fill behind the drawing, also used in exports.", canvasFill, (value) => canvasFill = value)}
           </div>
+          {#if TITLE_APPS.includes(app)}
+            <h4>Title bar</h4>
+            <div class="settings-card">
+              {@render numberRow("Top", "Distance from the top of the canvas to the buttons. Turn the title bar on per page from the page tab's right-click menu; click the title to change its text and size.", titleBarConfig.top, (value) => titleBarConfig.top = value, 0, 400, 1, "px")}
+              {@render numberRow("Side margin", "Distance from the left and right edges to the outermost buttons.", titleBarConfig.side, (value) => titleBarConfig.side = value, 0, 400, 1, "px")}
+              {@render numberRow("Button size", "Diameter of the round buttons in the export.", titleBarConfig.buttonSize, (value) => { if (value >= 10) titleBarConfig.buttonSize = value; }, 10, 300, 1, "px")}
+            </div>
+          {/if}
           <h4>Grid</h4>
           <div class="settings-card">
             {@render numberRow("Heavier line every", "Number of cells between the darker grid lines.", majorEvery, (value) => majorEvery = value, 2, 20, 1, "cells")}
@@ -2889,6 +3395,15 @@
             {@render toggleRow("Pipe flow colours", "In the atvise export, pipes show their colour while their pumps and valves let water through and turn grey otherwise. Pipes with a pump or valve on them are connected automatically; select a pipe and use Flow… to connect the rest.", flowColours, (value) => flowColours = value)}
             {@render textRow("pGD tag prefix", "Written in front of each variable name in the pGD export, as the tags are named in the c.pGD tag manager.", pgdPrefix, (value) => pgdPrefix = value.trim(), PGD_TAGS.prefix)}
             {@render textRow("pGD analog tag type", "Data type of the value fields in the pGD export, with the word order of the controller.", pgdFloat, (value) => pgdFloat = value.trim() || PGD_TAGS.float, PGD_TAGS.float)}
+          </div>
+        {:else if settingsSection === "network"}
+          <h3>Topology</h3>
+          <p class="settings-note">Saved with the project.</p>
+          <div class="settings-card">
+            {@render numberRow("atvise screen width", "The drawing is scaled to fit this screen in the atvise export, and centred if the shape differs.", exportTargets.atvise.width, (value) => exportTargets.atvise.width = value, 100, 7680, 10, "px")}
+            {@render numberRow("atvise screen height", "", exportTargets.atvise.height, (value) => exportTargets.atvise.height = value, 100, 4320, 10, "px")}
+            {@render textRow("Connect data source", "Data source of the Connect topics. Each device's base parameter in the atvise export becomes Source/ns=Namespace;s=Topic.", connectBase.source, (value) => connectBase.source = value.trim() || OBJECT_CSV_DEFAULTS.source, OBJECT_CSV_DEFAULTS.source)}
+            {@render textRow("Connect namespace", "", connectBase.namespace, (value) => connectBase.namespace = value.trim() || OBJECT_CSV_DEFAULTS.namespace, OBJECT_CSV_DEFAULTS.namespace)}
           </div>
         {:else if settingsSection === "wiring"}
           <h3>Wiring diagram</h3>
@@ -2994,18 +3509,30 @@
   <ConnectExport shapes={pageShapes("network")} name={documentName} onnotice={showFileNotice} onclose={() => connectOpen = false}/>
 {/if}
 
+{#if objectsOpen}
+  <ObjectsExport {shapes} allShapes={pageShapes("network")} name={documentName} onnotice={showFileNotice} onclose={() => objectsOpen = false}/>
+{/if}
+
 {#if wiringOpen}
   <WiringActions source={wiringIo} {shapes} onpick={pickIoSource} ongenerate={generateWiring} onclose={() => wiringOpen = false}/>
 {/if}
 
 {#if atviseDialog}
-  <Modal title="Copy to atvise" subtitle="Where this page's readouts and indicators read from" width={460} onclose={() => atviseDialog = false}>
+  <Modal title="Copy to atvise" subtitle={app === "network" ? "Where this page's devices read their connection status from" : "Where this page's readouts and indicators read from"} width={460} onclose={() => atviseDialog = false}>
     <form class="save-name" id="atvise-prefix-form" onsubmit={(e) => { e.preventDefault(); confirmAtvise(new FormData(e.currentTarget).get("prefix")); }}>
-      <label for="atvise-prefix-input">Node path prefix</label>
-      <div class="save-name-row">
-        <input id="atvise-prefix-input" name="prefix" type="text" value={nodePrefix} placeholder="AGENT.OBJECTS.Toplotne_Postaje.Celica_1" spellcheck="false" autocomplete="off" use:focusName>
-      </div>
-      <small class="save-hint">Written in front of every variable name, for example AGENT.OBJECTS.Toplotne_Postaje.Celica_1</small>
+      {#if app === "network"}
+        <label for="atvise-prefix-input">Connect topic folder (optional)</label>
+        <div class="save-name-row">
+          <input id="atvise-prefix-input" name="prefix" type="text" value={connectFolder} placeholder="Nadstropje" spellcheck="false" autocomplete="off" use:focusName>
+        </div>
+        <small class="save-hint">The folder the topics sit in under {connectBase.source}, if any. Each device gets base = {connectBase.source}/ns={connectBase.namespace};s=Topic, with the topic named as in the atvise connect export.</small>
+      {:else}
+        <label for="atvise-prefix-input">Node path prefix</label>
+        <div class="save-name-row">
+          <input id="atvise-prefix-input" name="prefix" type="text" value={nodePrefix} placeholder="AGENT.OBJECTS.Toplotne_Postaje.Celica_1" spellcheck="false" autocomplete="off" use:focusName>
+        </div>
+        <small class="save-hint">Written in front of every variable name, for example AGENT.OBJECTS.Toplotne_Postaje.Celica_1</small>
+      {/if}
     </form>
     {#snippet footer()}
       <button type="button" class="modal-button" onclick={() => atviseDialog = false}>Cancel</button>

@@ -1,4 +1,5 @@
-import { hydronicToPgd } from "./pgd.js";
+import { hydronicToPgd, pgdPageName } from "./pgd.js";
+import { titleBarLayout } from "@pathfinder/core/titleBar.js";
 import { ICON_SOURCES } from "@pathfinder/diagram/iconSprite.js";
 import { zipFiles } from "@pathfinder/core/export/zip.js";
 import { buildMasks } from "./masks.js";
@@ -57,9 +58,22 @@ export function createMasksExport(ctx){
 }
 
 export function createPgdExport(ctx){
-  function buildPgd(){
+  function pgdPages(){
+    const set = ctx.pageSets.hydronic;
+    const current = { name: "Page 1", shapes: ctx.shapes, titleBar: ctx.titleBar?.layout ?? null, active: true };
+    if (!set) return [current];
+    return set.list.map((page) => page.id === set.active
+      ? { ...current, name: page.name }
+      : { name: page.name, shapes: ctx.documents[`hydronic:${page.id}`]?.shapes ?? [], titleBar: titleBarLayout(page.header ?? null, ctx.titleBarConfig, ctx.canvasWidth), active: false });
+  }
+
+  function buildPage(page, name = pgdPageName(page.name) || "page1"){
     const target = ctx.exportTargets.pgd;
-    return hydronicToPgd(ctx.shapes, { ...ctx.hydronicStyle, iconSources: ICON_SOURCES }, { width: target.width, height: target.height, design: { width: ctx.canvasWidth, height: ctx.canvasHeight }, minFont: target.minFont, name: "Page1", tags: { prefix: ctx.pgdPrefix, float: ctx.pgdFloat } });
+    return hydronicToPgd(page.shapes, { ...ctx.hydronicStyle, iconSources: ICON_SOURCES }, { width: target.width, height: target.height, design: { width: ctx.canvasWidth, height: ctx.canvasHeight }, minFont: target.minFont, name, tags: { prefix: ctx.pgdPrefix, float: ctx.pgdFloat }, titleBar: page.titleBar });
+  }
+
+  function buildPgd(){
+    return buildPage(pgdPages().find((page) => page.active));
   }
 
   async function copyPgd(){
@@ -71,19 +85,28 @@ export function createPgdExport(ctx){
     }
   }
 
-  function downloadPgdImages(){
-    const result = buildPgd();
-    const blob = zipFiles(result.images.map((image) => ({ name: image.name.replace(/^images\//, ""), data: image.data })));
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "pathfinder-pgd-images.zip";
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    ctx.showFileNotice(`Downloaded ${result.images.length} pGD image${result.images.length === 1 ? "" : "s"}`);
+  function downloadPgdPages(){
+    const taken = new Set();
+    const files = pgdPages().map((page) => {
+      const base = pgdPageName(page.name) || "page";
+      let name = base;
+      for (let index = 2; taken.has(name); index += 1) name = `${base}_${index}`;
+      taken.add(name);
+      const result = buildPage(page, name);
+      return { name: result.fileName, data: result.page };
+    });
+    saveFile("pathfinder-pgd-pages.zip", zipFiles(files));
+    ctx.showFileNotice(`Downloaded ${files.length} pGD page${files.length === 1 ? "" : "s"}`);
   }
 
-  return { buildPgd, copyPgd, downloadPgdImages };
+  function downloadPgdImages(){
+    const found = new Map();
+    for (const page of pgdPages()) {
+      for (const image of buildPage(page).images) found.set(image.name, image.data);
+    }
+    saveFile("pathfinder-pgd-images.zip", zipFiles([...found].map(([name, data]) => ({ name: name.replace(/^images\//, ""), data }))));
+    ctx.showFileNotice(`Downloaded ${found.size} pGD image${found.size === 1 ? "" : "s"}`);
+  }
+
+  return { buildPgd, copyPgd, downloadPgdPages, downloadPgdImages };
 }

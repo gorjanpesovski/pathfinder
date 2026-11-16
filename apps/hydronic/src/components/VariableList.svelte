@@ -2,7 +2,7 @@
   import Modal from "@pathfinder/core/components/Modal.svelte";
   import { nodePath, parseVariableNames, parseVariableSources } from "@pathfinder/diagram/variables.js";
 
-  let { names, usage, onadd, onremove, onclear, onclose, prefix = "", onprefix } = $props();
+  let { names, usage, onadd, onremove, onclear, onclose, prefix = "", onprefix = null, subtitle = "Names to link to elements and value boxes in the Hydronic station" } = $props();
 
   let example = $derived(nodePath(prefix, names[0] ?? "AI_U1_Tipalo_Zunanje_Temperature"));
 
@@ -229,13 +229,15 @@
   }
 </style>
 
-<Modal title="Variables" subtitle="Names to link to elements and value boxes in the Hydronic station" width={940} {onclose}>
+<Modal title="Variables" {subtitle} width={940} {onclose}>
+  {#if onprefix}
   <label class="prefix">
     <h3>atvise node path</h3>
     <input type="text" value={prefix} spellcheck="false" placeholder="AGENT.OBJECTS.Toplotne_Postaje.Celica_1"
            onchange={(e) => onprefix(e.currentTarget.value)} onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}>
     <p>Written in front of each linked name, into the base parameter of the exported element or value box. Example: <code>{example}</code></p>
   </label>
+  {/if}
 
   <div class="layout">
     <section>

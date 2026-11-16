@@ -20,7 +20,7 @@ export function shiftImageId(imageId, offset){
 export function importablePages(part){
   if (Array.isArray(part.pages?.list) && part.pages.list.length) {
     return part.pages.list
-      .map((page, index) => ({ name: typeof page.name === "string" && page.name.trim() ? page.name.trim() : `Page ${index + 1}`, shapes: Array.isArray(page.shapes) ? page.shapes : [] }))
+      .map((page, index) => ({ name: typeof page.name === "string" && page.name.trim() ? page.name.trim() : `Page ${index + 1}`, header: page.header ?? null, shapes: Array.isArray(page.shapes) ? page.shapes : [] }))
       .filter((page) => page.shapes.length);
   }
   return part.shapes.length ? [{ name: "Page 1", shapes: part.shapes }] : [];
