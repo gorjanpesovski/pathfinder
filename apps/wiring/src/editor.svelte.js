@@ -1,7 +1,8 @@
 import { pageLeft } from "@pathfinder/diagram/electric/sheet.js";
-import { powerPageCount, isPowerShape, drawPower, shiftShapes, POLES as POWER_POLES } from "./power.js";
+import { isPowerShape, drawPower, lvProtection, lvTags, POLES as POWER_POLES } from "./power.js";
+import { carryOver } from "./carryOver.js";
 import { collectEdits, stamp, applyEdits, ownerOf, resetShape } from "./edits.js";
-import { drawControl, crossReference } from "./control.js";
+import { drawControl, crossReference, contactNumbers, RELAY_CONTACTS } from "./control.js";
 import { PROTECTION_KINDS } from "@pathfinder/diagram/electric/symbols.js";
 import { wiringFromIo } from "./generate.js";
 import { printSheets } from "./print.js";
@@ -15,23 +16,21 @@ export function createWiring(ctx){
   }
 
   function drawPowerPages(quiet = false){
-    const before = powerPageCount(ctx.shapes, ctx.paper);
     const current = $state.snapshot(ctx.shapes);
     const edits = collectEdits(current.filter(isPowerShape));
     const keys = quiet ? ctx.selectedShapes.map((shape) => shape?.source?.key).filter(Boolean) : [];
-    const removed = new Set(current.filter(isPowerShape).map((shape) => shape.id));
-    const touches = (end) => removed.has(end?.id) || removed.has(end?.pipe);
-    const kept = current.filter((shape) => !removed.has(shape.id) && !(shape.kind === "pipe" && (touches(shape.from) || touches(shape.to))));
-    const result = drawPower($state.snapshot(ctx.powerList), () => ctx.nextId++, ctx.paper);
-    const control = drawControl($state.snapshot(ctx.controlList), $state.snapshot(ctx.powerList), () => ctx.nextId++, ctx.paper, result.pages);
+    const result = drawPower($state.snapshot(ctx.powerList), () => ctx.nextId++, ctx.paper, contactNumbers(ctx.controlList, ctx.powerList));
+    const control = drawControl($state.snapshot(ctx.controlList), $state.snapshot(ctx.powerList), () => ctx.nextId++, ctx.paper, result.pages, result.terminals);
     const generated = stamp(crossReference([...result.shapes, ...control.shapes], ctx.paper));
     const restored = applyEdits(generated, edits);
-    shiftShapes(kept, (result.pages + control.pages - before) * (ctx.paper.width + ctx.paper.gap));
-    ctx.shapes = [...generated, ...kept];
+    const { shapes, lost } = carryOver(current, generated, { power: result.pages, control: control.pages }, ctx.paper);
+    ctx.shapes = shapes;
+    const lostNote = lost ? ` · removed ${lost} wire${lost === 1 ? "" : "s"} whose device is no longer drawn` : "";
     if (quiet) {
       const picked = generated.filter((shape) => keys.includes(shape.source?.key)).map((shape) => shape.id);
       ctx.selectedIds = picked;
       ctx.selectedId = picked[0] ?? null;
+      if (lost) ctx.showFileNotice(`Redrawn${lostNote}`);
       return;
     }
     ctx.sheet = 0;
@@ -39,7 +38,13 @@ export function createWiring(ctx){
     ctx.selectedId = null;
     ctx.selectedIds = [];
     ctx.ioOpen = false;
-    ctx.showFileNotice(`Drew ${result.pages} power and ${control.pages} control page${control.pages === 1 ? "" : "s"}${restored ? ` · kept ${restored} change${restored === 1 ? "" : "s"} made on the drawing` : ""}`);
+    ctx.showFileNotice(`Drew ${result.pages} power and ${control.pages} control page${control.pages === 1 ? "" : "s"}${restored ? ` · kept ${restored} change${restored === 1 ? "" : "s"} made on the drawing` : ""}${lostNote}`);
+  }
+
+  function isLowVoltage(shape, row){
+    if (shape.source.lv) return true;
+    const lv = lvProtection(row);
+    return Boolean(lv?.tag && shape.name === lv.tag && lv.tag !== row.tag);
   }
 
   function listFields(shape){
@@ -58,7 +63,14 @@ export function createWiring(ctx){
     if (owner.part === "power") {
       const row = ctx.powerList.rows.find((entry) => entry.id === owner.id);
       if (!row) return [];
-      if (type === "protection" && shape.params?.kind === "contact") return [text("switchedBy", "Switched by", row.switchedBy)];
+      if (type === "protection" && shape.params?.kind === "contact") return [
+        text("switchedBy", "Switched by", row.switchedBy),
+        ...(shape.params.index ? [{ key: "relayContact", label: "Contact", value: row.relayContact ?? "", options: [{ value: "", label: "Auto" }, ...RELAY_CONTACTS.map((name) => ({ value: name, label: name }))] }] : [])
+      ];
+      if (type === "protection" && isLowVoltage(shape, row)) {
+        const lv = lvProtection(row);
+        return [tag("lvTag", lvTags(ctx.powerList.rows).get(row.id)), text("lvRating", "Rating", lv?.rating, "C6")];
+      }
       if (type === "protection") return [
         tag("tag", row.tag),
         { key: "protection", label: "Protection", value: row.protection, options: [...PROTECTION_KINDS.map((kind) => ({ value: kind.id, label: kind.label })), { value: "none", label: "None" }] },
@@ -98,18 +110,57 @@ export function createWiring(ctx){
       : owner.part === "power" ? ctx.powerList.rows.find((entry) => entry.id === owner.id)
       : owner.part === "control" ? ctx.controlList.rows.find((entry) => entry.id === owner.id)
       : ctx.controlList.links?.find((entry) => entry.id === owner.id);
-    if (!target || target[key] === value) return;
-    target[key] = value;
-    if (owner.part === "power" && key === "protection") target.rating = "";
+    if (!target) return;
+    const edits = [];
+    const set = (name, next) => {
+      const before = target[name] ?? "";
+      if (before === next) return;
+      edits.push({ part: owner.part, id: owner.id, key: name, before, after: next });
+      target[name] = next;
+    };
+    if (key === "lvTag" || key === "lvRating") {
+      const lv = lvProtection(target) ?? { tag: "", rating: "" };
+      const name = key === "lvTag" ? value : lv.tag;
+      const rating = key === "lvRating" ? value : lv.rating;
+      set("lvProtection", [name && !name.startsWith("-") ? `-${name}` : name, rating].filter(Boolean).join(" "));
+    } else set(key, value);
+    if (!edits.length) return;
+    if (owner.part === "power" && key === "protection") set("rating", "");
+    ctx.listEdits = [...ctx.listEdits, ...edits];
     drawPowerPages(true);
+  }
+
+  function listTarget(edit){
+    if (edit.part === "supply") return ctx.powerList.supply;
+    const rows = edit.part === "power" ? ctx.powerList.rows : edit.part === "control" ? ctx.controlList.rows : ctx.controlList.links ?? [];
+    return rows.find((entry) => entry.id === edit.id);
+  }
+
+  /* Undo and redo of a value typed on the drawing: only that value changes back, and only if the list was not edited since. */
+  function replayListEdits(before, after){
+    let same = 0;
+    while (same < before.length && same < after.length && JSON.stringify(before[same]) === JSON.stringify(after[same])) same += 1;
+    const apply = (edit, from, to) => {
+      const target = listTarget(edit);
+      if (target && (target[edit.key] ?? "") === from) target[edit.key] = to;
+    };
+    for (const edit of before.slice(same).reverse()) apply(edit, edit.after, edit.before);
+    for (const edit of after.slice(same)) apply(edit, edit.before, edit.after);
+    ctx.listEdits = after;
   }
 
   function resetFromDrawing(){
     for (const shape of ctx.selectedShapes) if (shape?.source?.original) resetShape(shape);
   }
 
+  function listTags(){
+    const { controllers, rows, links = [] } = ctx.controlList;
+    const used = (entry) => rows.some((row) => row.controller === entry.id) || links.some((link) => link.controller === entry.id || link.targetController === entry.id);
+    return [...controllers.filter(used), ...rows].map((entry) => entry.tag).filter(Boolean);
+  }
+
   function generateWiring(options){
-    const result = wiringFromIo(ctx.wiringIo?.points ?? [], $state.snapshot(ctx.shapes), () => ctx.nextId++, { ...options, paper: ctx.wiringPaper });
+    const result = wiringFromIo(ctx.wiringIo?.points ?? [], $state.snapshot(ctx.shapes), () => ctx.nextId++, { ...options, paper: ctx.wiringPaper, tags: listTags() });
     if (!result.shapes.length) return;
     ctx.shapes.push(...result.shapes);
     ctx.selectedId = null;
@@ -140,5 +191,5 @@ export function createWiring(ctx){
     ctx.showFileNotice("Downloaded the DXF drawing");
   }
 
-  return { showSheet, drawPowerPages, listFields, editFromDrawing, resetFromDrawing, generateWiring, printWiring, exportDxf, pickIoSource };
+  return { showSheet, drawPowerPages, listFields, editFromDrawing, replayListEdits, resetFromDrawing, generateWiring, printWiring, exportDxf, pickIoSource };
 }

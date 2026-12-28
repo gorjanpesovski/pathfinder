@@ -158,8 +158,7 @@ export function noteWidth(description, box){
   return Math.min(longest * NOTE_CHAR, Math.max(box + 40, 220));
 }
 
-export function noteText(description, x, y, width, id, source){
-  const limit = Math.max(8, Math.floor(width / NOTE_CHAR));
+function wrapNote(description, limit){
   const lines = [];
   for (const row of noteRows(description)) {
     let current = "";
@@ -171,6 +170,22 @@ export function noteText(description, x, y, width, id, source){
     }
     if (current) lines.push(current);
   }
+  return lines;
+}
+
+/* A note that would pass `bottom` gets tighter lines, then smaller letters. What still does not fit is cut with "…". */
+export function noteText(description, x, y, width, id, source, bottom = Infinity){
+  let lines, fontSize, lineHeight, limit, most;
+  for ([fontSize, lineHeight] of [[NOTE_SIZE, 1.5], [NOTE_SIZE, 1.25], [9, 1.25], [8, 1.25]]) {
+    limit = Math.max(8, Math.floor(width / (NOTE_CHAR * fontSize / NOTE_SIZE) + 0.001));
+    lines = wrapNote(description, limit);
+    most = Math.max(1, Math.floor((bottom - y) / (fontSize * lineHeight)));
+    if (lines.length <= most) break;
+  }
   if (!lines.length) return null;
-  return { ...newText(x, y, { text: lines.join("\n"), fontSize: NOTE_SIZE, lineHeight: 1.5, color: "#1E293B" }), id, source };
+  if (lines.length > most) {
+    lines = lines.slice(0, most);
+    lines[most - 1] = `${lines[most - 1].slice(0, limit - 1).trimEnd()}…`;
+  }
+  return { ...newText(x, y, { text: lines.join("\n"), fontSize, lineHeight, color: "#1E293B" }), id, source };
 }

@@ -111,7 +111,16 @@ export function wiringFromIo(points, shapes, nextId, options = {}){
     if (shape.kind === "equipment" && shape.type === "controller" && shape.source?.board !== undefined) boards.set(shape.source.board, shape.name);
   }
   let terminal = highest(shapes, "terminalStrip", /^(\d+)$/);
-  let relay = highest(shapes, "relayCoil", /^-K(\d+)$/);
+  const tags = options.tags ?? [];
+  const relayTags = tags.map((tag) => Number(tag.match(/^-K(\d+)$/)?.[1] ?? 0));
+  let relay = Math.max(highest(shapes, "relayCoil", /^-K(\d+)$/), ...relayTags);
+  const taken = new Set([...tags, ...shapes.filter((shape) => shape.kind === "equipment" && shape.type === "controller").map((shape) => shape.name)]);
+  const nextController = () => {
+    let number = boards.size + 1;
+    while (taken.has(`-N${number}`)) number += 1;
+    taken.add(`-N${number}`);
+    return `-N${number}`;
+  };
   let pageNumber = usedPages(shapes, paper);
 
   const element = (type, x, y, name, params, source = null) => {
@@ -129,7 +138,7 @@ export function wiringFromIo(points, shapes, nextId, options = {}){
   for (const page of paginate(pending, LAYOUT)) {
     const index = pageNumber;
     pageNumber += 1;
-    if (!boards.has(page.board)) boards.set(page.board, `-N${boards.size + 1}`);
+    if (!boards.has(page.board)) boards.set(page.board, nextController());
     const controllerName = boards.get(page.board);
     const hasDo = page.points.some((point) => point.kind === "DO" && settings.relay);
     const terminals = Array(LAYOUT.slots).fill("");

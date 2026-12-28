@@ -1,6 +1,8 @@
 import { SLOT, electricSize, changeoverNumbers } from "@pathfinder/diagram/electric/symbols.js";
 import { paperOf, pageLeft, pageIndex, location, noteText, noteWidth } from "@pathfinder/diagram/electric/sheet.js";
+import { packPages, snapUp } from "./grid.js";
 import { normalizeGroups } from "./rowGroups.js";
+import { loadOf } from "./power.js";
 
 const range = (prefix, from, to) => Array.from({ length: to - from + 1 }, (_, index) => `${prefix}${from + index}`);
 
@@ -130,11 +132,23 @@ export function linkDefaults(model, port){
   return portOf(model, port)?.kind === "eth" ? { protocol: "Modbus TCP/IP", cable: "UTP" } : { protocol: "Modbus RTU", cable: "J-H(St)H 2x2x0,8mm2" };
 }
 
+/* The other link that already uses this port, on either of its two ends. */
+export function portUser(control, controller, port, except = null){
+  return (control.links ?? []).find((link) => link !== except
+    && ((link.controller === controller && link.port === port) || (link.target === "controller" && link.targetController === controller && link.targetPort === port))) ?? null;
+}
+
+/* The first port without a cable, of the given kind when there is one · empty when every port is taken. */
+export function freePort(control, controller, kind = "", except = null){
+  const model = control.controllers.find((entry) => entry.id === controller)?.model ?? "large";
+  const free = commPorts(model).filter((entry) => !portUser(control, controller, entry.id, except));
+  return (free.find((entry) => entry.kind === kind) ?? (kind ? null : free[0]))?.id ?? "";
+}
+
 export function newLink(control, values = {}){
   const controller = values.controller ?? control.controllers[0]?.id ?? "";
   const model = control.controllers.find((entry) => entry.id === controller)?.model ?? "large";
-  const busy = new Set((control.links ?? []).filter((link) => link.controller === controller).map((link) => link.port));
-  const port = values.port ?? (commPorts(model).find((entry) => !busy.has(entry.id)) ?? commPorts(model)[0])?.id ?? "";
+  const port = values.port ?? freePort(control, controller);
   const link = {
     id: uid(),
     tag: nextTag(control.links ?? [], "-W.K"),
@@ -318,6 +332,7 @@ export function newControlRow(control, values = {}){
     type: type.id,
     controller: control.controllers[0]?.id ?? "",
     signals: {},
+    relayContacts: {},
     contact: type.contact ?? "NO",
     strip: "",
     cable: "",
@@ -341,7 +356,7 @@ export function normalizeControl(data){
   for (const row of rows.filter((entry) => entry.type === "ethernet")) {
     control.links.push(newLink(control, { controller: row.controller, port: "ETH", tag: row.tag ? `-W.${String(row.tag).replace(/^-/, "")}` : undefined, text: row.description || "POVEZAVA NA CNS", cable: row.cable || "UTP", protocol: "Modbus TCP/IP" }));
   }
-  control.rows = rows.filter((row) => row.type !== "ethernet").map((row) => newControlRow(control, { ...row, signals: { ...(row.signals ?? {}) }, id: row.id || uid() }));
+  control.rows = rows.filter((row) => row.type !== "ethernet").map((row) => newControlRow(control, { ...row, signals: { ...(row.signals ?? {}) }, relayContacts: { ...(row.relayContacts ?? {}) }, id: row.id || uid() }));
   control.groups = normalizeGroups(data.groups, control.rows);
   control.linkGroups = normalizeGroups(data.linkGroups, control.links);
   return control;
@@ -396,15 +411,49 @@ export function contactUse(control, power = null){
   return use;
 }
 
+export const RELAY_CONTACTS = ["11-14", "21-24", "31-34", "41-44"];
+
+export function hasContactChoice(relay){
+  return Boolean(relay) && controlTypeOf(relay.type).contacts > 1;
+}
+
+/* Which contact of its relay every device uses: the chosen one, otherwise the first one nobody chose.
+   Control devices are keyed by row and signal, power feeders by row. */
+export function contactNumbers(control, power = null){
+  const relays = control.rows.filter((row) => isRelayType(row.type));
+  const users = [];
+  for (const { id } of control.controllers) {
+    for (const row of control.rows.filter((entry) => entry.controller === id)) {
+      for (const signal of controlTypeOf(row.type, control).signals) {
+        const relay = signal.kind === "relay" ? relays.find((entry) => entry.id === row.signals?.[signal.key]) : null;
+        if (relay) users.push({ key: `${row.id}:${signal.key}`, relay, tag: row.tag, chosen: row.relayContacts?.[signal.key] });
+      }
+    }
+  }
+  for (const row of power?.rows ?? []) {
+    const tag = String(row.switchedBy ?? "").trim();
+    const relay = tag ? relays.find((entry) => entry.tag === tag) : null;
+    if (!hasContactChoice(relay) || String(row.poles).startsWith("3") || row.load === "none" || loadOf(row.load).cabinet) continue;
+    users.push({ key: row.id, relay, tag: row.loadTag || row.tag, chosen: row.relayContact });
+  }
+  const taken = new Map(relays.map((relay) => [relay.id, new Set()]));
+  for (const user of users) {
+    user.number = hasContactChoice(user.relay) ? RELAY_CONTACTS.indexOf(user.chosen) + 1 : 0;
+    user.fixed = user.number > 0;
+    if (user.fixed) taken.get(user.relay.id).add(user.number);
+  }
+  for (const user of users.filter((entry) => !entry.fixed)) {
+    user.number = 1;
+    while (taken.get(user.relay.id).has(user.number)) user.number += 1;
+    taken.get(user.relay.id).add(user.number);
+  }
+  return new Map(users.map((user) => [user.key, user]));
+}
+
 const Y = { outBus: 282, pe: 496, rail: 80, controller: 110, spBus: 220, gndBus: 244, gndStep: 12, contact: 296, contactLow: 368, coil: 330, coilBus: 310, neutral: 480, strip: 518, cable: 562, load: 608 };
-const GRID = 20;
 const LEAD = 60;
 const TAIL = 20;
 const WIRE_WIDTH = 1.5;
-
-function snapUp(value){
-  return Math.ceil(value / GRID) * GRID;
-}
 
 function layoutOf(type, control = null){
   if (String(type ?? "").startsWith("custom:")) {
@@ -433,28 +482,37 @@ function columnWidth(row, control){
   return snapUp(Math.max(LEAD + (layout.slots + 1) * SLOT + TAIL, LEAD - SLOT + box + 20, LEAD + layout.slots * SLOT + 54));
 }
 
-const MAX_EXTRA = 120;
+export function hasTerminal(model, kind, name){
+  return modelTerminals(model, kind === "relay" ? "NO" : kind).includes(name);
+}
 
-export function drawControl(control, power, nextId, paper = paperOf(), firstPage = 0){
+/* A terminal the controller does not have, for example after a model change, is left out of the drawing. */
+function existingSignals(row, control){
+  const model = control.controllers.find((entry) => entry.id === row.controller)?.model;
+  const signals = {};
+  for (const signal of controlTypeOf(row.type, control).signals) {
+    const value = row.signals?.[signal.key];
+    if (value && ((signal.kind === "relay" && !isOutputTerminal(value)) || hasTerminal(model, signal.kind, value))) signals[signal.key] = value;
+  }
+  return { ...row, signals };
+}
+
+export function drawControl(source, power, nextId, paper = paperOf(), firstPage = 0, usedTerminals = null){
+  const control = { ...source, rows: source.rows.map((row) => existingSignals(row, source)) };
   let owner = null;
   const shapes = [];
   const ac = !(power?.rows ?? []).some((row) => row.load === "psu") || (power?.rows ?? []).some((row) => row.load === "transformer");
   const media = ac ? { plus: "sp", minus: "sn" } : { plus: "dcPlus", minus: "dcMinus" };
   const relays = control.rows.filter((row) => isRelayType(row.type));
   const relayById = new Map(relays.map((row) => [row.id, row]));
-  const used = new Map();
-  const takeContact = (relay) => {
-    const next = (used.get(relay.id) ?? 0) + 1;
-    used.set(relay.id, next);
-    return next;
-  };
-  const terminalCount = new Map();
+  const contacts = contactNumbers(control, power);
+  const contactOf = (row, key) => contacts.get(`${row.id}:${key}`)?.number ?? 1;
+  const roomRight = (x) => pageLeft(pageIndex(x, paper), paper) + paper.frame.right - 20 - x;
+  const terminalCount = new Map(usedTerminals ?? []);
   const nextTerminal = (name) => {
     terminalCount.set(name, (terminalCount.get(name) ?? 0) + 1);
     return String(terminalCount.get(name));
   };
-  const anchored = new Map();
-  const anchor = (shape, ...ends) => anchored.set(shape.id, new Set([...(anchored.get(shape.id) ?? []), ...ends]));
 
   const element = (type, x, y, name, params, sheet = "KRMILJE") => {
     const shape = { id: nextId(), kind: "equipment", type, x, y, ...electricSize(type, params), name, params, source: { power: true, control: true, sheet, ...owner } };
@@ -482,7 +540,6 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     const plus = pipe({ x: from, y: Y.rail }, { x: to, y: Y.rail }, rails.plus);
     const minus = pipe({ x: from, y: Y.neutral }, { x: to, y: Y.neutral }, rails.minus);
     const start = snapUp(from + 20);
-    [plus, minus].forEach((rail) => anchor(rail, "from", "to"));
     const model = modelOf(ctrl.model);
     const box = element("controller", start + 20, Y.controller, ctrl.tag || "-N1", { model: [model.gateway ? model.label : `Controller ${model.label}`, model.part ? `(${model.part})` : ""].filter(Boolean).join(" "), terminals: [], marks: [] }, sheet);
     const created = { index, from, to, start, plus, minus, rails, bus: null, busEnd: start, ctrl, model, box, terms: new Map(), grounds: new Map(), coils: new Map(), cursor: start, limit: to - 10, sheet };
@@ -491,6 +548,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     owner = outer;
     return created;
   };
+  const boxSlots = (target) => Math.floor((target.to - 20 - target.box.x) / SLOT);
   const term = (target, name, x, mark = "") => {
     if (!target.terms.has(x)) target.terms.set(x, { name, mark });
     return { id: target.box.id, side: "bottom", offset: x - target.box.x };
@@ -499,8 +557,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     if (!target.bus) {
       target.bus = pipe({ x: target.start, y: Y.spBus }, { x: target.start, y: Y.spBus }, target.rails.plus);
       target.bus.railEnds = [];
-      anchor(target.bus, "from");
-      anchor(wire(tap(target.plus, target.start), tap(target.bus, target.start)), "from", "to");
+      wire(tap(target.plus, target.start), tap(target.bus, target.start));
     }
     target.busEnd = Math.max(target.busEnd, x);
     return tap(target.bus, x);
@@ -554,15 +611,21 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
       if (entry && slot >= 0 && slot < columns) target.box.params.terminals[slot] = entry.name;
     }
   };
-  const place = (width) => {
-    if (page.cursor + width > page.limit && page.cursor > page.box.x) {
+  /* Even columns for the elements that follow, see grid.js. */
+  let places = [];
+  const plan = (items, wide) => {
+    places = packPages(items, page.limit - page.start, wide).map((entry) => ({ ...entry, page: entry.page + pages.length - 1 }));
+  };
+  const place = () => {
+    const next = places.shift();
+    while (pages.length <= next.page) {
       const ctrl = page.ctrl;
       closePage(page);
-      openPage(ctrl, page.sheet);
+      openPage(ctrl, page.sheet, page.rails);
     }
-    const x = page.cursor;
-    page.cursor += width;
-    return x;
+    const x0 = page.start + next.x;
+    page.cursor = Math.max(page.cursor, x0 + next.width);
+    return { x0, width: next.width };
   };
   const ground = (target, group, x, endpoint) => {
     if (!target.grounds.has(group)) target.grounds.set(group, { members: [] });
@@ -573,7 +636,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     else ground(target, groundGroup(target.ctrl.model, terminal) ?? "ID", x, endpoint);
   };
 
-  const fieldColumn = (row, x0, wiring, direct = false) => {
+  const fieldColumn = (row, { x0, width }, wiring, direct = false) => {
     const layout = layoutOf(row.type, control);
     const type = controlTypeOf(row.type, control);
     const ex = x0 + LEAD - SLOT;
@@ -588,7 +651,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     const symbol = row.type === "ntc" || row.type === "pt1000" || row.type === "pressure" ? "sensor" : row.type === "pumpSsm" ? "motor" : type.custom?.symbol ?? "";
     const device = element("fieldDevice", ex, Y.load, tag, { terminals: layout.device, model: row.model, description: "", symbol });
     device.source = { ...device.source, controlRow: row.id };
-    const caption = noteText(row.description, device.x, device.y + device.height + 8, Math.max(device.width, x0 + widthOf(row) - device.x - 12), nextId(), device.source);
+    const caption = noteText(row.description, device.x, device.y + device.height + 8, Math.max(device.width, Math.min(x0 + width - 12 - device.x, roomRight(device.x))), nextId(), device.source, paper.frame.bottom - 2);
     if (caption) shapes.push(caption);
     layout.device.forEach((label, index) => {
       if (!wired(label, index)) return;
@@ -599,9 +662,8 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     wiring({ strip, slot: (index) => x0 + LEAD + index * SLOT, top: (index) => port(strip ?? cable, "top", index), ex });
   };
 
-  const switchPair = (relay, x0, aSlot, bSlot, top, y, variant = "B") => {
+  const switchPair = (relay, k, x0, aSlot, bSlot, top, y, variant = "B") => {
     if (!relay) return;
-    const k = takeContact(relay);
     const slot = (index) => x0 + LEAD + index * SLOT;
     const left = variant === "BL" ? slot(aSlot) - SLOT : slot(aSlot) - 2 * SLOT;
     const contact = element("changeover", left, y, relay.tag, { variant, index: k, ref: "" });
@@ -614,33 +676,34 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
   const earthRail = (target) => {
     if (!target.earth) {
       target.earth = pipe({ x: target.from, y: Y.pe }, { x: target.to, y: Y.pe }, "earth");
-      anchor(target.earth, "from", "to");
     }
     return target.earth;
   };
 
-  const switched = (value, x0, aSlot, bSlot, top, y, variant = "B") => {
-    if (!isOutputTerminal(value)) return switchPair(relayById.get(value), x0, aSlot, bSlot, top, y, variant);
+  const switched = (row, key, x0, aSlot, bSlot, top, y, variant = "B") => {
+    const value = row.signals?.[key] ?? "";
+    if (!isOutputTerminal(value)) return switchPair(relayById.get(value), contactOf(row, key), x0, aSlot, bSlot, top, y, variant);
     const slot = (index) => x0 + LEAD + index * SLOT;
     wire(term(page, value, slot(bSlot)), top(bSlot));
     if (aSlot !== null) wire(tap(page.minus, slot(aSlot)), top(aSlot));
   };
 
-  const drawRow = (row, target) => {
+  const drawRow = (row) => {
     owner = { controlRow: row.id };
     const type = controlTypeOf(row.type, control);
     const signal = (key) => row.signals?.[key] ?? "";
-    const x0 = place(widthOf(row));
+    const spot = place();
+    const { x0 } = spot;
     const t = page;
     const slot = (index) => x0 + LEAD + index * SLOT;
     if (row.type === "ntc" || row.type === "pt1000") {
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         const input = signal("in");
         if (input) wire(term(t, input, slot(0), type.mark), top(0));
         ground(t, groundGroup(t.ctrl.model, input) ?? "U", slot(1), top(1));
       });
     } else if (row.type === "pressure") {
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         wire(busAt(t, slot(0)), top(0));
         wire(tap(t.minus, slot(1)), top(1));
         const input = signal("in");
@@ -648,7 +711,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
         pipe(tap(earthRail(t), slot(3)), top(3), "earth");
       });
     } else if (row.type === "valve" || row.type === "diverter") {
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         const [plus, minus] = row.type === "diverter" ? [0, 1] : [1, 0];
         wire(tap(t.minus, slot(minus)), top(minus));
         wire(busAt(t, slot(plus)), top(plus));
@@ -659,51 +722,51 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
         }
       });
     } else if (row.type === "actuator") {
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         wire(tap(t.minus, slot(0)), top(0));
-        if (isOutputTerminal(signal("relay"))) return switched(signal("relay"), x0, null, 2, top);
+        if (isOutputTerminal(signal("relay"))) return switched(row, "relay", x0, null, 2, top);
         const relay = relayById.get(signal("relay"));
         if (!relay) return;
-        const k = takeContact(relay);
+        const k = contactOf(row, "relay");
         const contact = element("changeover", slot(1) - SLOT, Y.contact, relay.tag, { variant: "A", index: k, ref: "" });
         wire(busAt(t, slot(2)), { id: contact.id, side: "top", offset: 40 });
         wire({ id: contact.id, side: "bottom", offset: 20 }, top(1));
         wire({ id: contact.id, side: "bottom", offset: 40 }, top(2));
       });
     } else if (row.type === "safetyThermostat") {
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         const input = signal("in");
         inputCommon(t, row, input, slot(0), top(0));
         if (input) wire(term(t, input, slot(1), row.contact || "NC"), top(1));
         pipe(tap(earthRail(t), slot(3)), top(3), "earth");
       });
     } else if (row.type === "contact") {
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         const input = signal("in");
         inputCommon(t, row, input, slot(0), top(0));
         if (input) wire(term(t, input, slot(1), row.contact || "NO"), top(1));
       });
     } else if (row.type === "pumpSsm") {
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         const enable = signal("enable");
-        if (isOutputTerminal(enable)) switched(enable, x0, 1, 0, top);
-        else switched(enable, x0, 0, 1, top, Y.contact, "B");
+        if (isOutputTerminal(enable)) switched(row, "enable", x0, 1, 0, top);
+        else switched(row, "enable", x0, 0, 1, top, Y.contact, "B");
         const input = signal("fault");
         inputCommon(t, row, input, slot(2), top(2));
         if (input) wire(term(t, input, slot(3), row.contact || "NO"), top(3));
       });
     } else if (row.type === "heatPump" || row.type === "heatPumpStv") {
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         const input = signal("alarm");
         inputCommon(t, row, input, slot(0), top(0));
         if (input) wire(term(t, input, slot(1), row.contact || "NO"), top(1));
-        switched(signal("onoff"), x0, 3, 4, top, Y.contact);
-        switched(signal("mode"), x0, 6, 7, top, Y.contactLow);
-        if (row.type === "heatPumpStv") switched(signal("stv"), x0, 9, 10, top, Y.contact);
+        switched(row, "onoff", x0, 3, 4, top, Y.contact);
+        switched(row, "mode", x0, 6, 7, top, Y.contactLow);
+        if (row.type === "heatPumpStv") switched(row, "stv", x0, 9, 10, top, Y.contact);
       });
     } else if (type.custom) {
       const template = type.custom;
-      fieldColumn(row, x0, ({ top }) => {
+      fieldColumn(row, spot, ({ top }) => {
         const firstOf = (kind) => {
           const index = template.terminals.findIndex((entry) => entry.connect === kind);
           return index < 0 ? "" : signal(`t${index}`);
@@ -720,7 +783,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
             if (value) wire(term(t, value, at, terminal.connect === "ID" ? row.contact || "NO" : ""), top(index));
           }
         });
-        contactPairs(template).forEach(([a, b], position) => switched(signal(`k${position}`), x0, a, b, top, position % 2 ? Y.contactLow : Y.contact, b > a ? "B" : "BL"));
+        contactPairs(template).forEach(([a, b], position) => switched(row, `k${position}`, x0, a, b, top, position % 2 ? Y.contactLow : Y.contact, b > a ? "B" : "BL"));
       });
     } else if (row.type === "aux") {
       const input = signal("in");
@@ -732,7 +795,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     } else if (isRelayType(row.type)) {
       const coil = element("relayCoil", slot(0) - SLOT, Y.coil, row.tag || "-K", { note: "", contacts: [] });
       coil.source = { ...coil.source, controlRow: row.id };
-      const caption = noteText(row.description, coil.x, Y.load, Math.max(80, widthOf(row) - 20), nextId(), coil.source);
+      const caption = noteText(row.description, coil.x, Y.load, Math.max(80, Math.min(spot.width - 20, roomRight(coil.x))), nextId(), coil.source, paper.frame.bottom - 2);
       if (caption) shapes.push(caption);
       wire({ id: coil.id, side: "bottom", offset: 20 }, tap(t.minus, slot(0)));
       const output = signal("coil");
@@ -760,85 +823,95 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     }
     return list;
   };
-  const planned = new Map();
-  const widthOf = (row) => planned.get(row.id) ?? columnWidth(row, control);
-  const span = (paper.frame.right - 30) - snapUp(paper.frame.left + 40);
-  const planRows = (rows) => {
-    let current = [];
-    let used = 0;
-    const flush = () => {
-      if (!current.length) return;
-      const widest = Math.max(...current.map(([, width]) => width));
-      const even = Math.min(widest + MAX_EXTRA, Math.floor(span / current.length / GRID) * GRID);
-      const extra = Math.max(0, Math.min(MAX_EXTRA, Math.floor((span - used) / current.length / GRID) * GRID));
-      for (const [row, width] of current) planned.set(row.id, even >= widest ? even : width + extra);
-      current = [];
-      used = 0;
-    };
-    for (const batch of batches(rows)) {
-      const together = batch.reduce((sum, row) => sum + columnWidth(row, control), 0);
-      if (batch.length > 1 && used > 0 && used + together > span && together <= span) flush();
-      for (const row of batch) {
-        const width = columnWidth(row, control);
-        if (used > 0 && used + width > span) flush();
-        current.push([row, width]);
-        used += width;
-      }
-    }
-    flush();
-  };
-  const keepTogether = (rows) => {
-    if (rows.length < 2) return;
-    const width = rows.reduce((sum, row) => sum + widthOf(row), 0);
-    if (page.cursor + width > page.limit && page.cursor > page.box.x && width <= page.limit - page.start) {
-      const ctrl = page.ctrl;
-      closePage(page);
-      openPage(ctrl, page.sheet);
-    }
-  };
-
   const controllerOf = (id) => control.controllers.find((entry) => entry.id === id);
   const links = (control.links ?? []).filter((link) => portOf(controllerOf(link.controller)?.model, link.port));
   const linked = (ctrl) => links.some((link) => link.controller === ctrl.id || (link.target === "controller" && link.targetController === ctrl.id));
   const active = control.controllers.filter((ctrl) => control.rows.some((row) => row.controller === ctrl.id));
   for (const ctrl of active) {
-    planRows(control.rows.filter((entry) => entry.controller === ctrl.id));
     openPage(ctrl, "KRMILJE");
-    for (const batch of batches(control.rows.filter((entry) => entry.controller === ctrl.id))) {
-      keepTogether(batch);
-      for (const row of batch) drawRow(row, page);
-    }
+    const groups = batches(control.rows.filter((entry) => entry.controller === ctrl.id));
+    plan(groups.flatMap((batch) => batch.map((row, index) => ({ need: columnWidth(row, control), join: index > 0 }))));
+    groups.flat().forEach(drawRow);
     closePage(page);
   }
-  for (const ctrl of control.controllers.filter((entry) => !modelOf(entry.model).gateway && (active.includes(entry) || linked(entry)))) {
-    const supply = openPage(ctrl, "NAPAJANJE KRMILNIKA");
-    supplyTerminals(ctrl.model).forEach(([name, rail], index) => {
-      const x = supply.cursor + LEAD + index * SLOT;
-      const endpoint = term(supply, name, x);
-      if (rail === "SP") wire(endpoint, busAt(supply, x));
-      else wire(endpoint, tap(supply.minus, x));
-    });
-    supply.cursor += snapUp(LEAD + (supplyTerminals(ctrl.model).length + 1) * SLOT);
-    closePage(supply);
-  }
+  /* The supplies of all controllers share one page: boxes side by side from the left, as wide as an even split allows. */
+  const boxModel = (model) => [model.gateway ? model.label : `Controller ${model.label}`, model.part ? `(${model.part})` : ""].filter(Boolean).join(" ");
+  const MIN_BOX = 11;
+  const supplySlots = (ctrl) => Math.max(MIN_BOX - 1, supplyTerminals(ctrl.model).length + 2);
+  const splitSlots = (needs, total) => {
+    const widths = needs.map(() => 0);
+    let open = needs.map((_, index) => index);
+    let left = total;
+    for (;;) {
+      const even = Math.floor(left / open.length);
+      const wide = open.filter((index) => needs[index] > even);
+      if (!wide.length) break;
+      for (const index of wide) {
+        widths[index] = needs[index];
+        left -= needs[index];
+      }
+      open = open.filter((index) => !wide.includes(index));
+    }
+    open.forEach((index, position) => widths[index] = Math.floor((position + 1) * left / open.length) - Math.floor(position * left / open.length));
+    return widths;
+  };
+  const drawSupplies = (list) => {
+    const SHEET = "NAPAJANJE KRMILNIKA";
+    let rest = list;
+    while (rest.length) {
+      const target = openPage(rest[0], SHEET);
+      const total = boxSlots(target);
+      let count = 0;
+      for (let sum = 0; count < rest.length && (!count || sum + supplySlots(rest[count]) <= total); count += 1) sum += supplySlots(rest[count]);
+      const widths = count > 1 ? splitSlots(rest.slice(0, count).map(supplySlots), total) : [total];
+      let x0 = target.box.x;
+      rest.slice(0, count).forEach((ctrl, number) => {
+        const names = supplyTerminals(ctrl.model);
+        const box = number ? element("controller", x0, Y.controller, ctrl.tag || "-N1", {
+          model: boxModel(modelOf(ctrl.model)),
+          terminals: Array.from({ length: widths[number] - 1 }, (_, index) => names[index - 1]?.[0] ?? ""),
+          marks: Array(widths[number] - 1).fill("")
+        }, SHEET) : target.box;
+        names.forEach(([name, rail], index) => {
+          const x = x0 + (index + 2) * SLOT;
+          const endpoint = number ? { id: box.id, side: "bottom", offset: x - x0 } : term(target, name, x);
+          if (rail === "SP") wire(endpoint, busAt(target, x));
+          else wire(endpoint, tap(target.minus, x));
+        });
+        x0 += widths[number] * SLOT;
+      });
+      target.boxEnd = target.box.x + widths[0] * SLOT;
+      closePage(target);
+      rest = rest.slice(count);
+    }
+  };
+  drawSupplies(control.controllers.filter((entry) => !modelOf(entry.model).gateway && (active.includes(entry) || linked(entry))));
 
   const linkWidth = (count) => snapUp(LEAD + count * SLOT + 150);
   const portTerms = (target, iface, x) => iface.terminals.map((name, index) => term(target, name, x + index * SLOT, index ? "" : iface.label));
   const caption = (lines, x, y, width, source) => {
-    const note = noteText(lines.filter(Boolean).join("\n"), x, y, width, nextId(), source);
+    const note = noteText(lines.filter(Boolean).join("\n"), x, y, width, nextId(), source, paper.frame.bottom - 2);
     if (note) shapes.push(note);
   };
   const SHEET = "KOMUNIKACIJA";
+  const WIDE_LINK = 320;
+  const linkItem = (link) => {
+    const count = portOf(controllerOf(link.controller).model, link.port).terminals.length;
+    return link.target === "display" ? { need: snapUp(LEAD + 5 * SLOT + 160), before: 120, first: 120 } : { need: linkWidth(count) };
+  };
+  const incomingItems = (link) => {
+    const iface = portOf(controllerOf(link.targetController).model, link.targetPort);
+    return iface ? [{ need: linkWidth(iface.terminals.length) }] : [];
+  };
   const drawLink = (link) => {
     owner = { controlLink: link.id };
     const ctrl = controllerOf(link.controller);
     const iface = portOf(ctrl.model, link.port);
     const display = link.target === "display";
-    const indent = display ? 120 : 0;
-    const x0 = place(display ? snapUp(indent + LEAD + 5 * SLOT + 160) : linkWidth(iface.terminals.length));
+    const { x0 } = place();
     const t = page;
-    const slot = (index) => x0 + indent + LEAD + index * SLOT;
-    const ex = x0 + indent + LEAD - SLOT;
+    const slot = (index) => x0 + LEAD + index * SLOT;
+    const ex = x0 + LEAD - SLOT;
     const source = { power: true, control: true, controlLink: link.id };
     const tops = portTerms(t, iface, slot(0));
     if (link.target === "external" && iface.kind === "serial") {
@@ -855,7 +928,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
       return;
     }
     if (display) {
-      const stripName = control.strip || "-X2";
+      const stripName = link.strip || control.strip || "-X2";
       const strip = element("terminalStrip", ex, Y.strip, stripName, { terminals: [0, 1, 2, 3, 4].map(() => nextTerminal(stripName)) }, SHEET);
       const data = element("cable", ex, Y.cable, link.tag || "-W.TD2", { conductors: ["1", "2", "3"], cableType: link.cable, shield: iface.kind === "serial", labelLeft: true }, SHEET);
       const feed = element("cable", ex + 3 * SLOT, Y.cable, `${link.tag || "-W.TD2"}N`, { conductors: ["1", "2"], cableType: "FLAME-JZ-H FRNC 3x1,0 mm2" }, SHEET);
@@ -882,7 +955,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     });
     const other = link.target === "controller" ? controllerOf(link.targetController) : null;
     const otherPort = other ? portOf(other.model, link.targetPort) : null;
-    const to = other ? `POVEZAVA NA ${other.tag || "?"}${otherPort ? ` ${otherPort.label}` : ""}` : link.text;
+    const to = link.target === "controller" ? `POVEZAVA NA ${other?.tag || "?"}${otherPort ? ` ${otherPort.label}` : ""}` : link.text;
     caption([to, link.protocol, link.description], slot(0) - 30, Y.load + 26, 200, source);
   };
   const drawIncoming = (link) => {
@@ -890,7 +963,7 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     const ctrl = controllerOf(link.targetController);
     const iface = portOf(ctrl.model, link.targetPort);
     if (!iface) return;
-    const x0 = place(linkWidth(iface.terminals.length));
+    const { x0 } = place();
     const t = page;
     const slot = (index) => x0 + LEAD + index * SLOT;
     portTerms(t, iface, slot(0)).forEach((endpoint, index) => wire(endpoint, { x: slot(index), y: Y.cable + 20 }));
@@ -900,30 +973,58 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
   const switchOf = (id) => Boolean(modelOf(controllerOf(id)?.model).switch);
   const toController = (link) => link.target === "controller" && controllerOf(link.targetController);
   const onSwitch = (link) => toController(link) && (switchOf(link.controller) || switchOf(link.targetController));
-  const boxModel = (model) => [model.gateway ? model.label : `Controller ${model.label}`, model.part ? `(${model.part})` : ""].filter(Boolean).join(" ");
+  /* The switch and the controllers linked to it share the full controller width evenly, side by side. */
   const drawSwitch = (ctrl) => {
     const ports = commPorts(ctrl.model);
-    const x0 = place(snapUp(LEAD + (ports.length + 3) * SLOT));
+    const peerIds = [...new Set(links.filter((link) => toController(link) && link.controller !== link.targetController && (link.controller === ctrl.id || link.targetController === ctrl.id))
+      .filter((link) => portOf(controllerOf(link.targetController).model, link.targetPort))
+      .map((link) => link.controller === ctrl.id ? link.targetController : link.controller))];
+    const outside = links.filter((link) => link.controller === ctrl.id && !toController(link) && ports.some((entry) => entry.id === link.port))
+      .sort((a, b) => ports.findIndex((entry) => entry.id === a.port) - ports.findIndex((entry) => entry.id === b.port));
+    const label = Math.max(...outside.map((link) => Math.max(String(link.tag || "-W.K").length * 6.6, String(link.cable ?? "").length * 4.4)), 0);
+    const pitch = Math.max(120, snapUp(label + 40));
+    openPage(ctrl, SHEET);
+    const perPage = Math.max(1, Math.floor(boxSlots(page) / Math.max(MIN_BOX, ports.length + 4)) - 1);
+    const outsidePages = [];
+    for (let first = 0; first < outside.length;) {
+      const port = ports.findIndex((entry) => entry.id === outside[first].port);
+      const count = Math.max(1, Math.floor((page.limit - page.start - LEAD - (port + 2) * SLOT) / pitch));
+      outsidePages.push(outside.slice(first, first + count));
+      first += count;
+    }
+    for (let number = 0; number === 0 || number * perPage < peerIds.length || number < outsidePages.length; number += 1) {
+      if (number) openPage(ctrl, SHEET);
+      drawSwitchPage(ctrl, ports, peerIds.slice(number * perPage, (number + 1) * perPage), outsidePages[number] ?? [], pitch);
+      closePage(page);
+    }
+  };
+  const drawSwitchPage = (ctrl, ports, peerIds, outside, need) => {
     const t = page;
+    const x0 = t.start;
+    const edge = (index) => t.box.x + Math.round(index * boxSlots(t) / (peerIds.length + 1)) * SLOT;
     const slot = (index) => x0 + LEAD + index * SLOT;
     wire(term(t, "+", slot(0)), busAt(t, slot(0)));
     wire(term(t, "-", slot(1)), tap(t.minus, slot(1)));
     const portX = new Map(ports.map((entry, index) => [entry.id, slot(index + 2)]));
     for (const entry of ports) term(t, entry.terminals[0], portX.get(entry.id));
-    t.boxEnd = t.cursor;
+    t.boxEnd = edge(1);
     const own = links.filter((link) => link.controller === ctrl.id || (link.target === "controller" && link.targetController === ctrl.id));
-    let outside = 0;
-    for (const link of own.filter((entry) => entry.controller === ctrl.id && !toController(entry))) {
+    /* The ports are only one slot apart, so every cable moves to a column of its own with room for its text.
+       The wires of the right-hand ports turn higher, that way they do not cross. */
+    const firstX = outside.length ? portX.get(outside[0].port) : 0;
+    const pitch = Math.max(need, Math.min(200, Math.floor((t.limit - firstX) / Math.max(1, outside.length) / SLOT) * SLOT));
+    const step = Math.min(12, 48 / Math.max(1, outside.length - 1));
+    let column = 0;
+    outside.forEach((link, index) => {
       owner = { controlLink: link.id };
       const x = portX.get(link.port);
-      if (x === undefined) continue;
-      const y = Y.cable - outside * 60;
-      const cable = element("cable", x - SLOT, y, link.tag || "-W.K", { conductors: ["1"], cableType: link.cable }, SHEET);
-      wire({ id: t.box.id, side: "bottom", offset: x - t.box.x }, port(cable, "top", 0));
-      wire(port(cable, "bottom", 0), { x, y: Y.load + 10 });
-      caption([link.text, link.protocol, link.description], x - 30, Y.load + 26 + outside * 40, 200, { power: true, control: true, controlLink: link.id });
-      outside += 1;
-    }
+      column = index ? Math.max(x, column + pitch) : x;
+      const y = Y.neutral + 16 + step * (outside.length - 1 - index);
+      const cable = element("cable", column - SLOT, Y.cable, link.tag || "-W.K", { conductors: ["1"], cableType: link.cable }, SHEET);
+      wire({ id: t.box.id, side: "bottom", offset: x - t.box.x }, port(cable, "top", 0), column === x ? [] : [{ x, y }, { x: column, y }]);
+      wire(port(cable, "bottom", 0), { x: column, y: Y.load + 10 });
+      caption([link.text, link.protocol, link.description], column - 30, Y.load + 26, pitch - 20, { power: true, control: true, controlLink: link.id });
+    });
     const peers = new Map();
     let lane = 0;
     for (const link of own.filter(toController)) {
@@ -932,10 +1033,11 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
       const peer = controllerOf(mine ? link.targetController : link.controller);
       const peerPort = portOf(peer?.model, mine ? link.targetPort : link.port);
       const x = portX.get(mine ? link.port : link.targetPort);
-      if (!peer || !peerPort || x === undefined || peer.id === ctrl.id) continue;
+      if (!peer || !peerPort || x === undefined || !peerIds.includes(peer.id)) continue;
       if (!peers.has(peer.id)) {
-        const left = place(snapUp(240));
-        const box = element("controller", left, Y.controller, peer.tag || "-N", { model: boxModel(modelOf(peer.model)), terminals: [peerPort.terminals[0]], marks: [peerPort.label] }, SHEET);
+        const index = peerIds.indexOf(peer.id) + 1;
+        const blank = Array((edge(index + 1) - edge(index)) / SLOT - 2).fill("");
+        const box = element("controller", edge(index), Y.controller, peer.tag || "-N", { model: boxModel(modelOf(peer.model)), terminals: [peerPort.terminals[0], ...blank], marks: [peerPort.label, ...blank] }, SHEET);
         peers.set(peer.id, box);
       }
       const box = peers.get(peer.id);
@@ -953,16 +1055,15 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     const incoming = links.filter((link) => link.target === "controller" && link.targetController === ctrl.id && link.controller !== ctrl.id && !onSwitch(link));
     if (switchPage) {
       if (!links.some((link) => link.controller === ctrl.id || (link.target === "controller" && link.targetController === ctrl.id))) continue;
-      openPage(ctrl, SHEET);
       drawSwitch(ctrl);
-      closePage(page);
       continue;
     }
     if (!outgoing.length && !incoming.length) continue;
     const gatewayPage = Boolean(modelOf(ctrl.model).gateway);
     openPage(ctrl, SHEET, gatewayPage ? { plus: "dcPlus", minus: "dcMinus" } : media);
+    plan([...(gatewayPage ? [{ need: snapUp(LEAD + 3 * SLOT) }] : []), ...outgoing.map(linkItem), ...incoming.flatMap(incomingItems)], WIDE_LINK);
     if (gatewayPage) {
-      const x0 = place(snapUp(LEAD + 3 * SLOT));
+      const { x0 } = place();
       wire(term(page, "+", x0 + LEAD, "24 VDC"), busAt(page, x0 + LEAD));
       wire(term(page, "-", x0 + LEAD + SLOT), tap(page.minus, x0 + LEAD + SLOT));
     }
@@ -971,45 +1072,15 @@ export function drawControl(control, power, nextId, paper = paperOf(), firstPage
     closePage(page);
   }
 
-  for (const entry of pages) {
-    const content = entry.cursor - entry.box.x + SLOT;
-    const offset = Math.floor((entry.from + entry.to - (entry.box.x - SLOT) - entry.cursor) / 2 / GRID) * GRID;
-    const left = entry.box.x;
-    const fullWidth = entry.boxEnd === undefined;
-    if (offset <= 0 || content <= 0) {
-      if (fullWidth) widen(entry, left, 0);
-      continue;
-    }
-    const here = (x) => pageIndex(x, paper) === entry.index;
-    for (const shape of shapes) {
-      if (shape.kind === "equipment" || shape.kind === "text") {
-        if (here(shape.x + 1)) shape.x += offset;
-        continue;
-      }
-      const fixed = anchored.get(shape.id);
-      for (const end of ["from", "to"]) {
-        const point = shape[end];
-        if (point && point.id === undefined && Number.isFinite(point.x) && !fixed?.has(end) && here(point.x)) shape[end] = { ...point, x: point.x + offset };
-      }
-      shape.points = (shape.points ?? []).map((point) => here(point.x) ? { ...point, x: point.x + offset } : point);
-    }
-    if (fullWidth) widen(entry, left, offset);
-  }
+  for (const entry of pages) if (entry.boxEnd === undefined) widen(entry);
   return { shapes, pages: pages.length };
 
-  function widen(entry, left, offset){
+  function widen(entry){
     const box = entry.box;
-    const right = Math.floor((entry.to - 20 - left) / SLOT) * SLOT + left;
-    const lead = Array(offset / SLOT).fill("");
-    const count = (right - left) / SLOT - 1;
-    const fit = (list) => [...lead, ...list].concat(Array(count).fill("")).slice(0, count);
+    const count = boxSlots(entry) - 1;
+    const fit = (list) => [...list].concat(Array(count).fill("")).slice(0, count);
     box.params = { ...box.params, terminals: fit(box.params.terminals ?? []), marks: fit(box.params.marks ?? []) };
     Object.assign(box, electricSize("controller", box.params));
-    box.x = left;
-    for (const shape of shapes) {
-      if (shape.kind !== "pipe") continue;
-      for (const end of ["from", "to"]) if (shape[end]?.id === box.id) shape[end] = { ...shape[end], offset: shape[end].offset + offset };
-    }
   }
 }
 
@@ -1030,7 +1101,8 @@ export function crossReference(shapes, paper = paperOf()){
       const coil = coilByName.get(shape.name);
       if (coil) {
         shape.params = { ...shape.params, rating: where(coil) };
-        coil.params.contacts.push({ ref: where(shape), numbers: "1-2", common: "1", no: "2", nc: "" });
+        const numbers = shape.params.index ? changeoverNumbers(shape.params.index) : { common: "1", no: "2" };
+        coil.params.contacts.push({ ref: where(shape), numbers: `${numbers.common}-${numbers.no}`, common: numbers.common, no: numbers.no, nc: "" });
         continue;
       }
       const breaker = shapes.find((other) => other.kind === "equipment" && other.type === "protection" && other.params?.kind !== "contact" && other.name === shape.name);

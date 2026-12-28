@@ -108,6 +108,13 @@ export function changeoverNumbers(index){
   return { common: `${k}1`, nc: `${k}2`, no: `${k}4` };
 }
 
+/* A numbered relay contact in a power feeder: 11 on top, 14 at the bottom. */
+function contactLabel(element, side){
+  if (element.params?.kind !== "contact" || !element.params.index) return null;
+  const numbers = changeoverNumbers(element.params.index);
+  return side === "top" ? numbers.common : numbers.no;
+}
+
 export function electricPorts(element){
   const spec = SLOTTED[element.type];
   if (element.type === "protection") {
@@ -115,7 +122,7 @@ export function electricPorts(element){
     return slotsOf(element).flatMap((label, index) => {
       if (!label) return [];
       const position = label === "N" ? 0 : line++;
-      return spec.sides.map((side) => ({ side, offset: (index + 1) * SLOT, label: poleLabel(label, position, side) }));
+      return spec.sides.map((side) => ({ side, offset: (index + 1) * SLOT, label: contactLabel(element, side) ?? poleLabel(label, position, side) }));
     });
   }
   if (element.type === "psu" && element.params?.kind === "socket") {
@@ -199,7 +206,7 @@ function controller(element){
     const cx = x + (index + 1) * SLOT;
     parts.push(box(cx - SLOT / 2, y + height - 20, SLOT, 20, 1));
     parts.push(text(cx, y + height - 6, label, { size: label.length > 3 ? 7 : 8, anchor: "middle" }));
-    parts.push(text(cx, y + height - 24, marks[index], { size: 6, anchor: "middle" }));
+    parts.push(text(cx, y + height - 24, marks[index], { size: 8, anchor: "middle" }));
   });
   return parts.join("");
 }
@@ -390,6 +397,7 @@ function protection(element){
     }
     parts.push(line(cx, y, cx, y + 18), line(cx, y + 44, cx - 11, y + 21), line(cx, y + 44, cx, y + 60));
     if (breaker) parts.push(line(cx - 3.5, y + 14.5, cx + 3.5, y + 21.5), line(cx - 3.5, y + 21.5, cx + 3.5, y + 14.5));
+    if (contactLabel(element, "top")) parts.push(text(cx + 4, y + 8, contactLabel(element, "top"), { size: 7 }), text(cx + 4, y + 58, contactLabel(element, "bottom"), { size: 7 }));
     if (kind === "switch") {
       parts.push(line(cx - 4, y + 18, cx + 4, y + 18));
       parts.push(`<circle cx="${cx}" cy="${y + 14.5}" r="2.5" fill="#FFFFFF" stroke="${INK}" stroke-width="1"/>`);

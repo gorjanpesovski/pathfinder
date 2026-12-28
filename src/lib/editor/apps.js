@@ -22,6 +22,7 @@ export const APPS = [
     special: ["room-rect", "room-poly", "curve"],
     specialShortcuts: { r: "room-rect", p: "room-poly", c: "curve" },
     elements: ELEMENT_GROUPS,
+    elementsHint: "Open the element library: doors and furniture by category. Click one, then click inside a room to place it.",
     automations: true,
     exports: ["svg"]
   }),
@@ -33,6 +34,7 @@ export const APPS = [
     special: ["pipe"],
     specialShortcuts: { p: "pipe" },
     elements: HYDRONIC_GROUPS,
+    elementsHint: "Open the element library: equipment, valves and sensors by category. Click one, then click on the drawing or on a pipe to place it.",
     views: [{ id: "drawing", label: "Drawing" }, { id: "io", label: "IO list" }],
     automations: false,
     exports: ["svg", "pgd"]
@@ -45,6 +47,7 @@ export const APPS = [
     special: ["pipe"],
     specialShortcuts: { p: "pipe" },
     elements: NETWORK_GROUPS,
+    elementsHint: "Open the element library: controllers, switches and devices by category. Click one, then click on the drawing to place it.",
     pipeLabel: "Connection",
     automations: false,
     exports: ["svg"]
@@ -57,6 +60,7 @@ export const APPS = [
     special: ["pipe"],
     specialShortcuts: { p: "pipe" },
     elements: ELECTRIC_GROUPS,
+    elementsHint: "Open the element library: electrical symbols by category. Click one, then click on the drawing to place it.",
     views: [{ id: "drawing", label: "Drawing" }, { id: "io", label: "Wiring list" }],
     pipeLabel: "Wire",
     automations: false,

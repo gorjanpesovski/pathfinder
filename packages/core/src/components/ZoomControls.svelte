@@ -1,7 +1,7 @@
 <script>
   import { MIN_ZOOM, MAX_ZOOM } from "../canvas/coords.js";
 
-  let { viewport, onfit, onselection = null } = $props();
+  let { viewport, onfit, onselection = null, children = null } = $props();
 
   const STEP = 1.25;
 
@@ -22,11 +22,17 @@
 <svelte:window onpointerdown={outside} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)}/>
 
 <style>
-  .zoom-controls {
+  .controls {
     position: absolute;
     right: 12px;
     bottom: 12px;
     z-index: 5;
+    display: flex;
+    gap: 8px;
+  }
+
+  .zoom-controls {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 1px;
@@ -127,6 +133,8 @@
   }
 </style>
 
+<div class="controls">
+{@render children?.()}
 <div class="zoom-controls" role="toolbar" aria-label="Zoom" bind:this={root}>
   <button type="button" title="Zoom out" aria-label="Zoom out"
           disabled={viewport.zoom <= MIN_ZOOM} onclick={() => viewport.zoomBy(1 / STEP)}>
@@ -160,4 +168,5 @@
       <button type="button" role="menuitem" disabled={!onselection} onclick={() => run(onselection)}>Zoom to selection<kbd>Shift+2</kbd></button>
     </div>
   {/if}
+</div>
 </div>

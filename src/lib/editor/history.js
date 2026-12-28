@@ -1,16 +1,25 @@
+export function listEditsOf(state){
+  const data = state ? JSON.parse(state) : null;
+  return Array.isArray(data) ? [] : data?.listEdits ?? [];
+}
+
 export function createHistory(ctx){
-  function restore(state){
+  function restore(state, before){
     if (state === null) return;
-    ctx.shapes = JSON.parse(state);
+    const data = JSON.parse(state);
+    ctx.shapes = Array.isArray(data) ? data : data.shapes;
+    if (!Array.isArray(data)) ctx.replayListEdits(before, data.listEdits);
     ctx.draft = null;
   }
 
   function redo(){
-    restore(ctx.history.redo());
+    const before = listEditsOf(ctx.history.present);
+    restore(ctx.history.redo(), before);
   }
 
   function undo(){
-    restore(ctx.history.undo());
+    const before = listEditsOf(ctx.history.present);
+    restore(ctx.history.undo(), before);
   }
 
   return { restore, redo, undo };

@@ -1,3 +1,4 @@
+import { listEditsOf } from "./history.js";
 import { copyPageShapes, pageCopyName } from "@pathfinder/core/pageCopy.js";
 
 export function createPages(ctx){
@@ -51,6 +52,7 @@ export function createPages(ctx){
     delete ctx.documents[key];
     resetInteraction();
     ctx.history.load(next?.history ?? null);
+    ctx.listEdits = listEditsOf(ctx.history.present);
     ctx.shapes = next?.shapes ?? [];
   }
 

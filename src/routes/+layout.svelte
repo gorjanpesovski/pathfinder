@@ -29,10 +29,10 @@
 	:global(select:not([multiple]):not([size])) {
 		-webkit-appearance: none;
 		appearance: none;
-		padding-right: 26px !important;
+		padding-right: 20px !important;
 		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
 		background-repeat: no-repeat !important;
-		background-position: right 9px center !important;
+		background-position: right 7px center !important;
 		background-size: 10px 6px !important;
 		text-overflow: ellipsis;
 		cursor: pointer;
@@ -70,7 +70,9 @@
 			appearance: base-select;
 			min-width: 0;
 			white-space: nowrap;
-			overflow: hidden;
+			/* Cuts long text at the padding, so it never runs under the arrow. */
+			overflow: clip;
+			overflow-clip-margin: content-box;
 		}
 
 		:global(select:not([multiple]):not([size]) > button),

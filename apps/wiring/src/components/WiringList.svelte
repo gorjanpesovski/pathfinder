@@ -1,12 +1,12 @@
 <script module>
-  const shared = { power: null, control: null, comms: null };
+  const shared = { power: null, control: null, comms: null, text: null };
 </script>
 
 <script>
   import { PROTECTION_KINDS } from "@pathfinder/diagram/electric/symbols.js";
   import { expand, moveRows, moveBy, addToGroup, ungroup, dissolve, copyRows, pasteRows } from "../rowGroups.js";
-  import { POLES, LOADS, PHASES, SYSTEMS, CABLE_TYPES, LOAD_LIBRARY, newPowerRow, libraryRow, productRow, powerTable, poleOf, powerTree, powerSizing, loadTags, loadOf, formatNumber } from "../power.js";
-  import { CONTROLLER_MODELS, CONTROL_TYPES, controlTypeOf, modelTerminals, newController, newControlRow, terminalUse, contactUse, isRelayType, sharesOutput, CUSTOM_CONNECTIONS, CUSTOM_SYMBOLS, newTemplate, customTypes, contactPairs, commPorts, portOf, linkDefaults, newLink, PROTOCOLS, LINK_TARGETS, isGateway } from "../control.js";
+  import { POLES, LOADS, PHASES, SYSTEMS, CABLE_TYPES, LOAD_LIBRARY, newPowerRow, copyPowerRow, rowsFromTable, freeTag, COLUMNS, libraryRow, productRow, powerTable, poleOf, powerTree, powerSizing, ancestors, loadTags, loadOf, formatNumber } from "../power.js";
+  import { CONTROLLER_MODELS, CONTROL_TYPES, controlTypeOf, modelTerminals, newController, newControlRow, terminalUse, contactUse, isRelayType, sharesOutput, CUSTOM_CONNECTIONS, CUSTOM_SYMBOLS, newTemplate, customTypes, contactPairs, commPorts, portOf, linkDefaults, newLink, portUser, freePort, contactNumbers, hasContactChoice, RELAY_CONTACTS, hasTerminal, isOutputTerminal, PROTOCOLS, LINK_TARGETS, isGateway } from "../control.js";
   import { portal } from "@pathfinder/core/actions/portal.js";
   import Modal from "@pathfinder/core/components/Modal.svelte";
   import Combo from "@pathfinder/core/components/Combo.svelte";
@@ -89,18 +89,33 @@
     if (!selected.length) return;
     const data = copyRows(owner, ordered());
     shared[part] = data;
+    if (part === "power") {
+      const text = powerTable(data.rows);
+      shared.text = null;
+      navigator.clipboard?.writeText(text).then(() => { shared.text = text; }).catch(() => {});
+    }
     clip = { ...shared };
-    if (part === "power") navigator.clipboard?.writeText(powerTable(data.rows)).catch(() => {});
     onnotice?.(`Copied ${data.rows.length} row${data.rows.length === 1 ? "" : "s"}`);
   }
 
   function makeRow(rows, source){
     const { id, tag, ...rest } = source;
-    if (part === "comms") return newLink({ ...control, links: rows }, rest);
-    if (part === "power") return newPowerRow(rows, { ...rest, from: rest.from === "supply" ? "" : rest.from });
-    const row = newControlRow({ ...control, rows }, rest);
+    if (part === "comms") {
+      const others = { ...control, links: rows };
+      const link = newLink(others, rest);
+      if (cableOn(others, link, link.controller, link.port)) link.port = freePort(others, link.controller, "eth");
+      if (link.target === "controller" && cableOn(others, link, link.targetController, link.targetPort)) link.targetPort = "";
+      if (link.target === "display") link.display = freeTag(link.display, displayTags(rows));
+      return link;
+    }
+    if (part === "power") return copyPowerRow(rows, { ...rest, from: rest.from === "supply" ? "" : rest.from });
+    const row = newControlRow({ ...control, rows }, { ...rest, relayContacts: {} });
     if (source.type === "aux") row.tag = tag;
     return row;
+  }
+
+  function displayTags(links){
+    return new Set(links.filter((link) => link.target === "display").map((link) => link.display));
   }
 
   function remap(row, ids){
@@ -130,6 +145,24 @@
     onnotice?.(`Pasted ${count} row${count === 1 ? "" : "s"}`);
   }
 
+  function pasteTable(event){
+    const target = event.target;
+    if (part !== "power" || dialogOpen || target?.closest?.("input, textarea, select") || target?.isContentEditable) return;
+    const plain = (text) => String(text ?? "").replace(/\r\n?/g, "\n").trim();
+    const text = plain(event.clipboardData?.getData("text/plain"));
+    if (clip.power && (!text || shared.text === null || text === plain(shared.text))) {
+      event.preventDefault();
+      pasteClip();
+      return;
+    }
+    const added = rowsFromTable(text, power.rows, power.supply.phases);
+    if (!added.length) return;
+    event.preventDefault();
+    const order = ordered();
+    selected = pasteRows(owner, { rows: added, groups: [] }, order[order.length - 1] ?? null, (rows, source) => source, () => {});
+    onnotice?.(`Pasted ${added.length} row${added.length === 1 ? "" : "s"} from the table`);
+  }
+
   function duplicateSelected(){
     if (!selected.length) return;
     insertRows(copyRows(owner, ordered()));
@@ -154,15 +187,18 @@
     if (selected.length) moveBy(owner, ordered(), step);
   }
 
+  let dialogOpen = $derived(Boolean(loadLibraryOpen || libraryOpen || deviceOpen || draft));
+
   function listKeydown(event){
     const target = event.target;
     const typing = (target instanceof HTMLInputElement && target.type !== "checkbox") || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target?.isContentEditable;
-    if (typing || loadLibraryOpen) return;
+    if (typing || dialogOpen) return;
     const ctrl = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     if (ctrl && key === "a") selected = owner.rows.map((row) => row.id);
     else if (ctrl && key === "c" && selected.length) copySelected();
     else if (ctrl && key === "x" && selected.length) { copySelected(); removeSelected(); }
+    else if (ctrl && key === "v" && part === "power") return;
     else if (ctrl && key === "v" && clip[part]) pasteClip();
     else if (ctrl && key === "d" && selected.length) duplicateSelected();
     else if (ctrl && key === "g" && selected.length) event.shiftKey ? ungroupSelected() : groupSelected();
@@ -174,6 +210,8 @@
   }
   let terminalsUsed = $derived(terminalUse(control));
   let contactsUsed = $derived(contactUse(control, power));
+  let contactPicks = $derived(contactNumbers(control, power));
+  let relayTags = $derived(control.rows.filter((row) => isRelayType(row.type) && row.tag).map((row) => row.tag));
   let relayRows = $derived(control.rows.filter((row) => isRelayType(row.type)));
 
   let customList = $derived(customTypes(control));
@@ -288,7 +326,7 @@
 
   function setLinkController(link, id){
     link.controller = id;
-    if (!portOf(linkModel(id), link.port)) setLinkPort(link, commPorts(linkModel(id))[0]?.id ?? "");
+    if (!portOf(linkModel(id), link.port) || portTaken(link, id, link.port)) setLinkPort(link, freePort(control, id, portOf(linkModel(id), link.port)?.kind, link) || freePort(control, id, "", link));
   }
 
   function setLinkPort(link, id){
@@ -304,17 +342,50 @@
     if (target === "controller" && !link.targetController) {
       const other = control.controllers.find((entry) => entry.id !== link.controller);
       if (other) {
-        link.targetController = other.id;
-        link.targetPort = commPorts(other.model).find((entry) => entry.kind === "serial")?.id ?? "";
+        setTargetController(link, other.id);
       }
     }
-    if (target === "display" && link.protocol === "Modbus RTU") link.protocol = "";
+    if (target === "display") {
+      if (link.protocol === "Modbus RTU") link.protocol = "";
+      link.display = freeTag(link.display, displayTags(control.links.filter((entry) => entry !== link)));
+    }
+  }
+
+  function setTargetController(link, id){
+    link.targetController = id;
+    const kind = portOf(linkModel(link.controller), link.port)?.kind;
+    if (portOf(linkModel(id), link.targetPort)?.kind !== kind || portTaken(link, id, link.targetPort)) link.targetPort = freePort(control, id, kind, link);
+  }
+
+  /* An Ethernet port takes one cable. A serial port may carry a bus, so it can be used by several links. */
+  function cableOn(data, link, controller, id){
+    return portOf(linkModel(controller), id)?.kind === "eth" ? portUser(data, controller, id, link) : null;
   }
 
   function portTaken(link, controller, id){
-    const other = (control.links ?? []).find((entry) => entry !== link && portOf(linkModel(controller), id)?.kind === "eth"
-      && ((entry.controller === controller && entry.port === id) || (entry.target === "controller" && entry.targetController === controller && entry.targetPort === id)));
-    return other?.tag || "";
+    const other = cableOn(control, link, controller, id);
+    return other ? other.tag || "?" : "";
+  }
+
+  function portProblem(link, controller, id){
+    if (!portOf(linkModel(controller), id)) return "Choose a port · without one the link is left out of the drawing";
+    const taken = portTaken(link, controller, id);
+    return taken ? `This port already has the cable ${taken}` : "";
+  }
+
+  function contactClash(key){
+    const own = contactPicks.get(key);
+    if (!own?.fixed) return "";
+    const other = [...contactPicks.values()].find((entry) => entry !== own && entry.fixed && entry.relay === own.relay && entry.number === own.number);
+    return other ? `${RELAY_CONTACTS[own.number - 1]} of ${own.relay.tag} is also used by ${other.tag || "another device"}` : "";
+  }
+
+  function contactOptions(key){
+    const own = contactPicks.get(key);
+    return RELAY_CONTACTS.map((name, index) => {
+      const other = [...contactPicks.values()].find((entry) => entry !== own && entry.fixed && entry.relay === own?.relay && entry.number === index + 1);
+      return { name, taken: other ? other.tag || "?" : "" };
+    });
   }
 
   function addController(){
@@ -323,9 +394,16 @@
 
   function removeController(id){
     if (control.controllers.length <= 1) return;
+    const tag = control.controllers.find((entry) => entry.id === id)?.tag || "the controller";
     control.controllers = control.controllers.filter((entry) => entry.id !== id);
-    const first = control.controllers[0].id;
-    for (const row of control.rows) if (row.controller === id) row.controller = first;
+    const first = (control.controllers.find((entry) => !isGateway(entry.model)) ?? control.controllers[0]).id;
+    const moved = control.rows.filter((row) => row.controller === id);
+    for (const row of moved) row.controller = first;
+    const links = control.links ?? [];
+    control.links = links.filter((link) => link.controller !== id && !(link.target === "controller" && link.targetController === id));
+    const gone = links.length - control.links.length;
+    const notes = [gone ? `${gone} link${gone === 1 ? "" : "s"} removed with it` : "", moved.length ? `${moved.length} device${moved.length === 1 ? "" : "s"} moved to ${control.controllers.find((entry) => entry.id === first)?.tag || "the next controller"}` : ""].filter(Boolean);
+    if (notes.length) onnotice?.(`Removed ${tag} · ${notes.join(" · ")}`);
   }
 
   function addControl(type){
@@ -338,6 +416,10 @@
     control.rows.push(newControlRow(control, { type }));
   }
 
+  function setRelayContact(row, signal, value){
+    row.relayContacts = { ...(row.relayContacts ?? {}), [signal.key]: value };
+  }
+
   function removeControl(id){
     control.rows = control.rows.filter((row) => row.id !== id);
     for (const row of control.rows) {
@@ -348,6 +430,7 @@
   function setControlType(row, type){
     row.type = type;
     row.signals = {};
+    row.relayContacts = {};
     row.contact = controlTypeOf(type, control).contact ?? "NO";
   }
 
@@ -356,11 +439,29 @@
   }
 
   function takenBy(row, signal, name){
-    const others = (terminalsUsed.get(`${row.controller}:${name}`) ?? []).filter((entry) => entry.row.id !== row.id);
+    const others = (terminalsUsed.get(`${row.controller}:${name}`) ?? []).filter((entry) => entry.row.id !== row.id || entry.signal.key !== signal.key);
     if (!others.length) return "";
     if (signal.kind === "NO" && isRelayType(row.type) && others.every((entry) => isRelayType(entry.row.type))) return "";
     if (signal.kind === "Y" && sharesOutput(row.type) && others.every((entry) => sharesOutput(entry.row.type))) return "";
     return others[0].row.tag || "?";
+  }
+
+  function signalProblem(row, signal){
+    const value = row.signals?.[signal.key];
+    if (!value) return "Not connected yet";
+    if (signal.kind === "relay" && !isOutputTerminal(value)) {
+      const load = relayLoad(value);
+      return load.count > load.capacity ? "This relay has no free contact" : "";
+    }
+    if (!hasTerminal(modelFor(row), signal.kind, value)) return `This controller has no ${value} · it is left out of the drawing`;
+    const taken = takenBy(row, signal, value);
+    return taken ? `${value} is also used by ${taken}` : "";
+  }
+
+  function missingTerminal(row, signal){
+    const value = row.signals?.[signal.key];
+    if (!value || (signal.kind === "relay" && !isOutputTerminal(value))) return "";
+    return hasTerminal(modelFor(row), signal.kind, value) ? "" : value;
   }
 
   function relayLoad(id){
@@ -392,7 +493,11 @@
     tree.units.filter((unit) => unit.children.length).forEach((unit, index) => {
       const tint = GROUP_TINTS[index % GROUP_TINTS.length];
       map.set(unit.row.id, tint);
-      for (const child of unit.children) map.set(child.id, tint);
+      const paint = (node) => {
+        map.set(node.row.id, tint);
+        node.children.forEach(paint);
+      };
+      unit.children.forEach(paint);
     });
     return map;
   });
@@ -401,6 +506,11 @@
   let tagCounts = $derived.by(() => {
     const counts = new Map();
     for (const row of rows) counts.set(row.tag, (counts.get(row.tag) ?? 0) + 1);
+    return counts;
+  });
+  let loadTagCounts = $derived.by(() => {
+    const counts = new Map();
+    for (const tag of [...rows.map((row) => row.tag), ...tags.values()]) if (tag) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     return counts;
   });
 
@@ -730,7 +840,7 @@
 
   table {
     width: 100%;
-    min-width: 1860px;
+    min-width: 1840px;
     table-layout: fixed;
     border-collapse: separate;
     border-spacing: 0;
@@ -859,6 +969,10 @@
     gap: 4px 8px;
   }
 
+  .signals:has(.signal + .signal) {
+    padding: 6px 0;
+  }
+
   .signal {
     display: flex;
     align-items: center;
@@ -869,6 +983,12 @@
 
   .signal select {
     width: 112px;
+  }
+
+  .signal select.contact-pick,
+  .far-end select.contact-pick {
+    flex: none;
+    width: 108px;
   }
 
   .signal span {
@@ -1408,7 +1528,7 @@
   }
 </style>
 
-<svelte:window onkeydown={listKeydown}/>
+<svelte:window onkeydown={listKeydown} onpaste={pasteTable}/>
 
 {#snippet rowHandle(row)}
   <div class="handle">
@@ -1447,6 +1567,19 @@
         </div>
       </td>
     </tr>
+  {/if}
+{/snippet}
+
+{#snippet contactSelect(key, value, set)}
+  {@const pick = contactPicks.get(key)}
+  {#if pick && hasContactChoice(pick.relay)}
+    <select class="contact-pick" aria-label="Relay contact" class:bad={contactClash(key)} title={contactClash(key) || "Contact of the relay · Auto takes the first free one"}
+            value={value ?? ""} onchange={(event) => set(event.currentTarget.value)}>
+      <option value="">{!pick.fixed && RELAY_CONTACTS[pick.number - 1] ? `Auto · ${RELAY_CONTACTS[pick.number - 1]}` : "Auto"}</option>
+      {#each contactOptions(key) as entry (entry.name)}
+        <option value={entry.name} disabled={Boolean(entry.taken) && value !== entry.name}>{entry.name}{entry.taken ? ` · ${entry.taken}` : ""}</option>
+      {/each}
+    </select>
   {/if}
 {/snippet}
 
@@ -1626,14 +1759,14 @@
                     <label class="signal">
                       <span>{signal.label}</span>
                       {#if signal.kind === "relay"}
-                        {@const load = relayLoad(row.signals?.[signal.key])}
-                        <select aria-label={signal.label} class:bad={!row.signals?.[signal.key] || load.count > load.capacity}
-                                bind:value={() => row.signals?.[signal.key] ?? "", (value) => row.signals[signal.key] = value}>
+                        <select aria-label={signal.label} class:bad={signalProblem(row, signal)} title={signalProblem(row, signal) || undefined}
+                                bind:value={() => row.signals?.[signal.key] ?? "", (value) => { row.signals[signal.key] = value; setRelayContact(row, signal, ""); }}>
                           <option value="">—</option>
+                          {#if missingTerminal(row, signal)}<option value={missingTerminal(row, signal)}>{missingTerminal(row, signal)} · not on this controller</option>{/if}
                           <optgroup label="Relay contact (potential-free)">
                             {#each relayRows as relay (relay.id)}
                               {@const use = relayLoad(relay.id)}
-                              <option value={relay.id}>{relay.tag || "?"} · {use.count}/{use.capacity} contacts</option>
+                              <option value={relay.id}>{relay.tag || "?"} · {use.count}/{use.capacity} used</option>
                             {:else}
                               <option value="" disabled>Add a relay first</option>
                             {/each}
@@ -1645,10 +1778,12 @@
                             {/each}
                           </optgroup>
                         </select>
+                        {@render contactSelect(`${row.id}:${signal.key}`, row.relayContacts?.[signal.key], (value) => setRelayContact(row, signal, value))}
                       {:else}
-                        <select aria-label={signal.label} class:bad={!row.signals?.[signal.key]}
+                        <select aria-label={signal.label} class:bad={signalProblem(row, signal)} title={signalProblem(row, signal) || undefined}
                                 bind:value={() => row.signals?.[signal.key] ?? "", (value) => row.signals[signal.key] = value}>
                           <option value="">—</option>
+                          {#if missingTerminal(row, signal)}<option value={missingTerminal(row, signal)}>{missingTerminal(row, signal)} · not on this controller</option>{/if}
                           {#each modelTerminals(modelFor(row), signal.kind) as name (name)}
                             {@const taken = takenBy(row, signal, name)}
                             <option value={name} disabled={Boolean(taken) && row.signals?.[signal.key] !== name}>{name}{taken ? ` · ${taken}` : ""}</option>
@@ -1737,7 +1872,7 @@
               <th title="Text at the far end, the other controller and its port, or the tag of the display">Far end</th>
               <th>Protocol</th>
               <th>Cable type</th>
-              <th title="Terminal strip a serial line to outside the panel lands on · empty uses the control terminals">Terminals</th>
+              <th title="Terminal strip a serial line to outside the panel or a display lands on · empty uses the control terminals">Terminals</th>
               <th></th>
             </tr>
           </thead>
@@ -1755,14 +1890,14 @@
                 <td><input type="text" bind:value={link.tag} aria-label="Cable tag" spellcheck="false"></td>
                 <td><textarea class="multi" rows="1" bind:value={link.description} aria-label="Description"></textarea></td>
                 <td>
-                  <select aria-label="Controller" value={link.controller} onchange={(event) => setLinkController(link, event.currentTarget.value)}>
+                  <select aria-label="Controller" value={link.controller} class:bad={!control.controllers.some((entry) => entry.id === link.controller)} onchange={(event) => setLinkController(link, event.currentTarget.value)}>
                     {#each control.controllers as entry (entry.id)}
                       <option value={entry.id}>{entry.tag || "?"}</option>
                     {/each}
                   </select>
                 </td>
                 <td>
-                  <select aria-label="Port" value={link.port} class:bad={!portOf(model, link.port)} onchange={(event) => setLinkPort(link, event.currentTarget.value)}>
+                  <select aria-label="Port" value={link.port} class:bad={portProblem(link, link.controller, link.port)} title={portProblem(link, link.controller, link.port) || undefined} onchange={(event) => setLinkPort(link, event.currentTarget.value)}>
                     {#if !portOf(model, link.port)}<option value={link.port}>—</option>{/if}
                     {#each commPorts(model) as entry (entry.id)}
                       {@const taken = portTaken(link, link.controller, entry.id)}
@@ -1781,16 +1916,17 @@
                   {#if link.target === "controller"}
                     {@const other = control.controllers.find((entry) => entry.id === link.targetController)}
                     <div class="far-end">
-                      <select aria-label="Other controller" bind:value={link.targetController} class:bad={!other || other.id === link.controller}>
+                      <select aria-label="Other controller" value={link.targetController} onchange={(event) => setTargetController(link, event.currentTarget.value)} class:bad={!other || other.id === link.controller}>
                         <option value="">—</option>
                         {#each control.controllers.filter((entry) => entry.id !== link.controller) as entry (entry.id)}
                           <option value={entry.id}>{entry.tag || "?"}</option>
                         {/each}
                       </select>
-                      <select aria-label="Port of the other controller" bind:value={link.targetPort} class:bad={!other || !portOf(other.model, link.targetPort)}>
+                      <select aria-label="Port of the other controller" bind:value={link.targetPort} class:bad={!other || portProblem(link, other.id, link.targetPort)} title={other && portProblem(link, other.id, link.targetPort) || undefined}>
                         <option value="">—</option>
                         {#each other ? commPorts(other.model) : [] as entry (entry.id)}
-                          <option value={entry.id}>{entry.label}</option>
+                          {@const taken = portTaken(link, other.id, entry.id)}
+                          <option value={entry.id} disabled={Boolean(taken) && link.targetPort !== entry.id}>{entry.label}{taken ? ` · ${taken}` : ""}</option>
                         {/each}
                       </select>
                     </div>
@@ -1805,7 +1941,7 @@
                 </td>
                 <td><Combo bind:value={link.cable} options={LINK_CABLES} label="Cable type"/></td>
                 <td><input type="text" bind:value={link.strip} aria-label="Terminal strip" spellcheck="false" placeholder={control.strip || "-X2"}
-                           disabled={!(link.target === "external" && portOf(model, link.port)?.kind === "serial")}></td>
+                           disabled={!(link.target === "display" || (link.target === "external" && portOf(model, link.port)?.kind === "serial"))}></td>
                 <td><button type="button" class="icon remove" aria-label="Remove" onclick={() => removeLink(link.id)}>✕</button></td>
               </tr>
             {/each}
@@ -1867,7 +2003,7 @@
       <h3>Protection and loads <span class="count">{rows.length}</span></h3>
       {@render rowActions()}
       {#if !rows.length}
-        <div class="empty">No devices yet · add a main switch, RCD groups and feeders with the buttons above or below, or paste rows from Excel</div>
+        <div class="empty">No devices yet · add a main switch, RCD groups and feeders with the buttons above or below, or copy rows in Excel and press Ctrl+V here<br>Columns: {COLUMNS.join(" · ")} · a header row lets you use any order and leave columns out</div>
       {:else}
         <div class="table-frame">
         <div class="table-scroll" bind:this={tableScroll} onscroll={measure}>
@@ -1875,13 +2011,13 @@
           <colgroup>
             <col style="width: 30px">
             <col style="width: 80px">
-            <col style="width: 200px">
+            <col style="width: 188px">
             <col style="width: 128px">
-            <col style="width: 84px">
-            <col style="width: 70px">
-            <col style="width: 62px">
+            <col style="width: 68px">
+            <col style="width: 72px">
+            <col style="width: 66px">
             <col style="width: 120px">
-            <col style="width: 80px">
+            <col style="width: 190px">
             <col style="width: 150px">
             <col style="width: 74px">
             <col style="width: 64px">
@@ -1903,7 +2039,7 @@
               <th>Poles</th>
               <th title="Phase of a single-pole feeder · empty spreads them over L1, L2 and L3">Phase</th>
               <th title="Where the device takes its supply · main rails, the incoming supply (main switch) or an RCD group">Fed from</th>
-              <th title="Contactor or relay whose contact switches this feeder after its breaker, e.g. -K1 · empty when the load is not switched">Switched by</th>
+              <th title="Contactor or relay whose contact switches this feeder after its breaker, e.g. -K1 · empty when the load is not switched · for a relay you can also choose the contact">Switched by</th>
               <th>Load</th>
               <th>Load tag</th>
               <th title="Electrical power of the load, e.g. 0,37">kW</th>
@@ -1912,14 +2048,14 @@
               <th title="Power, model or output, e.g. 0,37 kW or 230VAC/24VDC 2,5A">Load data</th>
               <th title="Empty uses NHXMH-J with one core per terminal">Cable</th>
               <th title="Terminal strip the feeder cable lands on · empty uses the Feeder terminals of the supply">Terminals</th>
-              <th title="2-pole breaker on the low-voltage side of a transformer or PSU, e.g. -F10 C6 · empty for none">LV protection</th>
+              <th title="2-pole breaker on the low-voltage side of a transformer or PSU, e.g. -F10 C6 · just C6 takes the next free tag · empty for none">LV protection</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
             {#each power.rows as row, index (row.id)}
               {@const load = loadOf(row.load)}
-              {@const groupChild = row.from && row.from !== "supply" && tree.units.some((unit) => unit.children.includes(row))}
+              {@const groupChild = row.from && row.from !== "supply" && groupTint.has(row.id) && !tree.units.some((unit) => unit.row === row)}
               {@const tint = groupTint.get(row.id)}
               {#if row.group && power.rows[index - 1]?.group !== row.group}
                 {@render groupHead(row, 18)}
@@ -1943,7 +2079,7 @@
                   </select>
                 </td>
                 <td><input type="text" bind:value={row.rating} aria-label="Rating" spellcheck="false" disabled={row.protection === "none"}
-                           placeholder={row.protection === "none" ? "" : sizing.ratings.get(row.id) || "set kW"} title={row.rating ? undefined : "Automatic · type a value to override"}></td>
+                           placeholder={row.protection === "none" ? "" : sizing.ratings.get(row.id) || (sizing.checks.has(row.id) && sizing.currents.get(row.id) ? "too big" : "set kW")} title={row.rating || "Automatic · type a value to override"}></td>
                 <td>
                   <select aria-label="Poles" bind:value={row.poles}>
                     {#each POLES as pole (pole.id)}
@@ -1963,13 +2099,18 @@
                   <select aria-label="Fed from" bind:value={row.from} class:bad={row.from === "supply" && mains[0] !== row}>
                     <option value="">Main rails</option>
                     <option value="supply" disabled={mains.length > 0 && mains[0] !== row}>Incoming supply</option>
-                    {#each power.rows.filter((other) => other !== row && loadOf(other.load).id === "none") as other (other.id)}
+                    {#each power.rows.filter((other) => other !== row && loadOf(other.load).id === "none" && !ancestors(power.rows, other).includes(row)) as other (other.id)}
                       <option value={other.id}>{other.tag}{other.description ? ` · ${oneLine(other.description)}` : ""}</option>
                     {/each}
                   </select>
                 </td>
-                <td><input type="text" bind:value={row.switchedBy} aria-label="Switched by" placeholder={load.id === "none" || load.cabinet ? "" : "-K…"}
-                           disabled={load.id === "none" || load.cabinet} spellcheck="false"></td>
+                <td>
+                  <div class="far-end">
+                    <Combo bind:value={row.switchedBy} options={relayTags} label="Switched by" placeholder={load.id === "none" || load.cabinet ? "" : "-K…"}
+                           disabled={load.id === "none" || load.cabinet}/>
+                    {@render contactSelect(row.id, row.relayContact, (value) => row.relayContact = value)}
+                  </div>
+                </td>
                 <td>
                   <select aria-label="Load" value={row.load} onchange={(event) => setLoad(row, event.currentTarget.value)}>
                     {#each LOADS as entry (entry.id)}
@@ -1977,7 +2118,7 @@
                     {/each}
                   </select>
                 </td>
-                <td><input type="text" bind:value={row.loadTag} aria-label="Load tag" disabled={load.id === "none"}
+                <td><input type="text" bind:value={row.loadTag} class:bad={row.loadTag && load.id !== "none" && loadTagCounts.get(row.loadTag) > 1} aria-label="Load tag" disabled={load.id === "none"}
                            placeholder={tags.get(row.id) ?? ""} spellcheck="false"></td>
                 <td><input type="text" bind:value={row.power} aria-label="Power in kW" disabled={load.id === "none"} inputmode="decimal" spellcheck="false"></td>
                 <td><input type="text" bind:value={row.maxCurrent} aria-label="Maximum current in A" disabled={load.id === "none"} inputmode="decimal" spellcheck="false"></td>

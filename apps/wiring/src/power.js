@@ -1,5 +1,6 @@
 import { SLOT, PROTECTION_KINDS, PSU_PORTS, electricSize } from "@pathfinder/diagram/electric/symbols.js";
 import { paperOf, pageLeft, pageIndex, noteText, noteWidth } from "@pathfinder/diagram/electric/sheet.js";
+import { packPages, snapUp } from "./grid.js";
 import { normalizeGroups } from "./rowGroups.js";
 import { productOf, inrushFloor, productChecks } from "./loadProducts.js";
 
@@ -95,14 +96,13 @@ export const PHASES = ["L1", "L2", "L3"];
 
 export const SUPPLY_DEFAULTS = { phases: 3, system: "TN-S", tag: "-W.DOVOD", cable: "NHXMH-J 5x2,5mm2", description: "DOVOD", incoming: "-X0", strip: "-X1" };
 
-export const COLUMNS = ["Tag", "Description", "Protection", "Rating", "Poles", "Phase", "Fed from", "Load", "Load tag", "Power kW", "Load data", "Cable", "Terminals", "Switched by", "LV protection", "Max current A"];
+export const COLUMNS = ["Tag", "Description", "Protection", "Rating", "Poles", "Phase", "Fed from", "Load", "Load tag", "Power kW", "Load data", "Cable", "Terminals", "Switched by", "LV protection", "Max current A", "Relay contact"];
 
-const Y = { rails: 80, railStep: 20, top: [140, 160], bottom: [448, 464], group: 180, bus: 256, busStep: 12, device: 300, contactGap: 76, cabinetRail: 260, cabinetGroup: 364, socketRail: 252, socketGroup: 352, neutral: 480, pe: 500, strip: 518, cable: 562, load: 608 };
+const Y = { rails: 80, railStep: 20, top: [140, 160], bottom: [448, 464], group: 180, bus: 256, busStep: 12, nestedBus: 252, device: 300, contactGap: 76, cabinetRail: 260, cabinetGroup: 364, socketRail: 252, socketGroup: 352, neutral: 480, pe: 500, strip: 518, cable: 562, load: 608 };
 const GRID = 20;
 const LEAD = 60;
+const QUALIFIED = new Set(["mcb", "mpcb", "rcbo"]);
 const TAIL = 20;
-const SUPPLY_TAIL = 120;
-const MAX_EXTRA = 120;
 
 function withPoles(rating, poles){
   const text = String(rating ?? "").trim();
@@ -110,9 +110,6 @@ function withPoles(rating, poles){
   return [text, poles].filter(Boolean).join("/");
 }
 
-function snapUp(value){
-  return Math.ceil(value / GRID) * GRID;
-}
 const WIRE_WIDTH = 1.5;
 const RAIL_MEDIA = { L1: "l1", L2: "l2", L3: "l3" };
 
@@ -131,12 +128,102 @@ function uid(){
 function nextTag(rows, prefix){
   let top = 0;
   for (const row of rows) {
-    for (const value of [row.tag, row.loadTag]) {
+    for (const value of [row.tag, row.loadTag, lvProtection(row)?.tag]) {
       const match = String(value ?? "").match(new RegExp(`^${prefix}(\\d+)$`));
       if (match) top = Math.max(top, Number(match[1]));
     }
   }
   return `${prefix}${top + 1}`;
+}
+
+export function freeTag(tag, taken){
+  const match = String(tag ?? "").match(/^(.*?)(\d+)$/);
+  if (!match || !taken.has(tag)) return tag;
+  let number = Number(match[2]) + 1;
+  while (taken.has(`${match[1]}${number}`)) number += 1;
+  return `${match[1]}${number}`;
+}
+
+export function takenTags(rows){
+  return new Set([...rows.flatMap((row) => [row.tag, lvProtection(row)?.tag]), ...loadTags(rows).values()].filter(Boolean));
+}
+
+export function copyPowerRow(rows, values){
+  const row = newPowerRow(rows, values);
+  const taken = takenTags([...rows, { ...row, loadTag: "", lvProtection: "", load: "none" }]);
+  row.loadTag = freeTag(row.loadTag, taken);
+  row.relayContact = "";
+  const lv = lvProtection(row);
+  if (lv?.tag) row.lvProtection = [freeTag(lv.tag, taken.add(row.loadTag)), lv.rating].filter(Boolean).join(" ");
+  return row;
+}
+
+/* Rows pasted from Excel: tab-separated, with a header row or in the order of COLUMNS. */
+function tableCells(text){
+  const rows = [[""]];
+  let quoted = false;
+  const source = String(text ?? "").replace(/\r\n?/g, "\n");
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    const row = rows[rows.length - 1];
+    if (quoted) {
+      if (char === '"' && source[index + 1] === '"') { row[row.length - 1] += '"'; index += 1; }
+      else if (char === '"') quoted = false;
+      else row[row.length - 1] += char;
+    } else if (char === '"' && row[row.length - 1] === "") quoted = true;
+    else if (char === "\t") row.push("");
+    else if (char === "\n") rows.push([""]);
+    else row[row.length - 1] += char;
+  }
+  return rows.map((row) => row.map((value) => value.trim())).filter((row) => row.some(Boolean));
+}
+
+const COLUMN_KEYS = ["tag", "description", "protection", "rating", "poles", "phase", "from", "load", "loadTag", "power", "loadData", "cable", "strip", "switchedBy", "lvProtection", "maxCurrent", "relayContact"];
+const HEADER_ALIASES = { "kw": "power", "max a": "maxCurrent" };
+
+export function rowsFromTable(text, rows, phases = 3){
+  const table = tableCells(text);
+  if (!table.some((row) => row.length > 1)) return [];
+  const plain = (value) => String(value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const keyOf = (name) => HEADER_ALIASES[plain(name)] ?? COLUMN_KEYS[COLUMNS.findIndex((column) => plain(column) === plain(name))] ?? null;
+  const header = table[0].filter(keyOf).length >= 2 ? table.shift().map(keyOf) : COLUMN_KEYS;
+  const pick = (list, value, fallback) => list.find((entry) => plain(entry.id) === plain(value) || (entry.label && plain(entry.label) === plain(value)))?.id ?? fallback;
+  const taken = takenTags(rows);
+  const added = [];
+  const idOf = new Map();
+  for (const cells of table) {
+    const values = {};
+    header.forEach((key, index) => { if (key && cells[index]) values[key] = cells[index]; });
+    if (!Object.keys(values).length) continue;
+    const { tag = "", from = "", loadTag = "", ...rest } = values;
+    const load = pick(LOADS, values.load, "consumer");
+    const poles = pick(POLES, String(values.poles ?? "").replace(/\s+/g, ""), "1p");
+    const single = phases === 1 || loadOf(load).cabinet;
+    const row = newPowerRow([...rows, ...added], {
+      ...rest,
+      protection: pick([...PROTECTION_KINDS, { id: "none", label: "None" }], values.protection, "mcb"),
+      poles: single ? poles.replace("3p", "1p") : poles,
+      phase: PHASES.find((phase) => plain(phase) === plain(values.phase)) ?? "",
+      load
+    });
+    if (tag) {
+      if (!taken.has(tag)) row.tag = tag;
+      if (!idOf.has(tag)) idOf.set(tag, row.id);
+    }
+    if (row.tag) taken.add(row.tag);
+    row.loadTag = freeTag(loadTag, taken);
+    if (row.loadTag) taken.add(row.loadTag);
+    row.from = from;
+    added.push(row);
+  }
+  let main = rows.some((row) => row.from === "supply");
+  for (const row of added) {
+    if (plain(row.from) === "supply" || plain(row.from) === "incoming supply") {
+      row.from = main ? "" : "supply";
+      main = true;
+    } else row.from = idOf.get(row.from) ?? rows.find((other) => other.tag && other.tag === row.from)?.id ?? "";
+  }
+  return added;
 }
 
 export function newPowerRow(rows, values = {}){
@@ -159,6 +246,7 @@ export function newPowerRow(rows, values = {}){
     cable: "",
     strip: "",
     switchedBy: "",
+    relayContact: "",
     lvProtection: "",
     group: "",
     ...values
@@ -185,7 +273,7 @@ function tableCell(value){
 
 export function powerTable(rows){
   const tagOf = (id) => id === "supply" ? "supply" : rows.find((row) => row.id === id)?.tag ?? "";
-  const body = rows.map((row) => [row.tag, row.description, row.protection, row.rating, row.poles, row.phase, tagOf(row.from), row.load, row.loadTag, row.power, row.loadData, row.cable, row.strip, row.switchedBy, row.lvProtection, row.maxCurrent].map(tableCell).join("\t"));
+  const body = rows.map((row) => [row.tag, row.description, row.protection, row.rating, row.poles, row.phase, tagOf(row.from), row.load, row.loadTag, row.power, row.loadData, row.cable, row.strip, row.switchedBy, row.lvProtection, row.maxCurrent, row.relayContact].map(tableCell).join("\t"));
   return [COLUMNS.join("\t"), ...body].join("\n");
 }
 
@@ -247,49 +335,73 @@ export function ratingAmps(rating){
 
 function sizeFor(kind, amps, floor, sizing){
   const need = Math.max(amps, floor);
-  const pick = (text, fallback) => {
-    const list = sizeList(text, fallback);
-    return list.find((size) => size >= need) ?? list[list.length - 1];
-  };
+  const pick = (text, fallback) => sizeList(text, fallback).find((size) => size >= need);
   const mcb = pick(sizing.mcbSizes, SIZING_DEFAULTS.mcbSizes);
   const curve = sizing.characteristic || "C";
   const sensitivity = sizing.sensitivity || "30mA";
-  if (kind === "fuse") return `${mcb}A`;
-  if (kind === "rcbo") return `${curve}${mcb}/${sensitivity}`;
-  if (kind === "rcd") return `${pick(sizing.rcdSizes, SIZING_DEFAULTS.rcdSizes)}A/${sensitivity}`;
-  if (kind === "switch") return `${pick(sizing.switchSizes, SIZING_DEFAULTS.switchSizes)}A`;
-  if (kind === "mpcb") {
-    if (!amps) return "";
-    const [low, high] = MPCB_RANGES.find(([, top]) => top >= amps) ?? MPCB_RANGES[MPCB_RANGES.length - 1];
-    return `${formatNumber(low, 2)}-${formatNumber(high, 2)}A`;
+  const rated = (size, text) => size ? text : "";
+  if (kind === "fuse") return rated(mcb, `${mcb}A`);
+  if (kind === "rcbo") return rated(mcb, `${curve}${mcb}/${sensitivity}`);
+  if (kind === "rcd") {
+    const rcd = pick(sizing.rcdSizes, SIZING_DEFAULTS.rcdSizes);
+    return rated(rcd, `${rcd}A/${sensitivity}`);
   }
-  return `${curve}${mcb}`;
+  if (kind === "switch") {
+    const size = pick(sizing.switchSizes, SIZING_DEFAULTS.switchSizes);
+    return rated(size, `${size}A`);
+  }
+  if (kind === "mpcb") {
+    const range = amps ? MPCB_RANGES.find(([, top]) => top >= amps) : null;
+    return range ? `${formatNumber(range[0], 2)}-${formatNumber(range[1], 2)}A` : "";
+  }
+  return rated(mcb, `${curve}${mcb}`);
+}
+
+function largestSize(kind, sizing){
+  if (kind === "mpcb") return MPCB_RANGES[MPCB_RANGES.length - 1][1];
+  if (kind === "rcd") return sizeList(sizing.rcdSizes, SIZING_DEFAULTS.rcdSizes).at(-1);
+  if (kind === "switch") return sizeList(sizing.switchSizes, SIZING_DEFAULTS.switchSizes).at(-1);
+  return sizeList(sizing.mcbSizes, SIZING_DEFAULTS.mcbSizes).at(-1);
+}
+
+function leavesOf(node){
+  return node.children.length ? node.children.flatMap(leavesOf) : [node.row];
+}
+
+function rowPhases(units, lines){
+  const phases = new Map();
+  let turn = 0;
+  const visit = (node, above) => {
+    const { row } = node;
+    if (poleOf(row.poles).lines === 3 || above.length === 1) phases.set(row.id, above);
+    else phases.set(row.id, [above.includes(row.phase) ? row.phase : above[turn++ % above.length]]);
+    node.children.forEach((child) => visit(child, phases.get(row.id)));
+  };
+  units.forEach((unit) => visit(unit, lines));
+  return phases;
 }
 
 export function powerSizing(power){
   const { rows, supply } = power;
   const lines = supply.phases === 1 ? ["L1"] : PHASES;
   const { main, units } = powerTree(power);
+  const phases = rowPhases(units, lines);
   const ratings = new Map();
   const currents = new Map();
-  let turn = 0;
-  const phaseLoad = (leaves) => {
-    const totals = lines.map(() => 0);
-    for (const row of leaves) {
-      const amps = currents.get(row.id) ?? 0;
-      if (poleOf(row.poles).lines === 3) totals.forEach((_, index) => { totals[index] += amps; });
-      else {
-        const index = lines.includes(row.phase) ? lines.indexOf(row.phase) : turn++ % lines.length;
-        totals[index] += amps;
-      }
-    }
-    return Math.max(0, ...totals);
-  };
+  const oversize = new Map();
+  const phaseLoad = (leaves) => Math.max(0, ...lines.map((phase) => leaves.reduce((sum, row) => phases.get(row.id).includes(phase) ? sum + (currents.get(row.id) ?? 0) : sum, 0)));
   const sizing = sizingOf(power);
   const loading = Math.min(1, Math.max(0.1, (Number(sizing.loading) || 100) / 100));
   const together = Math.min(1, Math.max(0.1, (Number(sizing.simultaneity) || 100) / 100));
   const minimum = sizing.minimum;
-  const rate = (row, amps, floor) => row.protection === "none" ? "" : row.rating || sizeFor(row.protection, row.protection === "mpcb" ? amps : amps / loading, floor, sizing);
+  const rate = (row, amps, floor) => {
+    if (row.protection === "none") return "";
+    if (row.rating) return row.rating;
+    const need = row.protection === "mpcb" ? amps : amps / loading;
+    const rating = sizeFor(row.protection, need, floor, sizing);
+    if (!rating && (need || row.protection !== "mpcb")) oversize.set(row.id, { need: Math.max(need, row.protection === "mpcb" ? 0 : floor), largest: largestSize(row.protection, sizing) });
+    return rating;
+  };
   const floorOf = (row) => Math.max(baseFloor(row), row.protection === "mcb" || row.protection === "rcbo" ? inrushFloor(productOf(row.loadData), sizing.characteristic) : 0);
   const baseFloor = (row) => {
     const load = loadOf(row.load);
@@ -300,42 +412,33 @@ export function powerSizing(power){
   };
   const groupFloor = Number(minimum.group) || 0;
   for (const row of rows) currents.set(row.id, loadCurrent(row, sizing));
-  const leaves = [];
-  const tops = [];
-  for (const unit of units) {
-    const group = unit.children.length ? unit.children : [unit.row];
-    for (const child of group) {
-      const load = loadOf(child.load);
-      ratings.set(child.id, rate(child, currents.get(child.id), floorOf(child)));
-      leaves.push(child);
-    }
-    if (unit.children.length) {
-      const demand = phaseLoad(unit.children) * together;
-      const largest = Math.max(0, ...unit.children.map((child) => ratingAmps(ratings.get(child.id))));
-      currents.set(unit.row.id, demand);
-      ratings.set(unit.row.id, rate(unit.row, Math.max(demand, largest * loading), groupFloor));
-    }
-    tops.push(unit.row);
-  }
-  if (main) {
-    const total = phaseLoad(leaves) * together;
-    const largest = Math.max(0, ...tops.map((row) => ratingAmps(ratings.get(row.id))));
-    currents.set(main.id, total);
-    ratings.set(main.id, rate(main, Math.max(total, largest * loading), groupFloor));
-  }
-  return { ratings, currents, checks: checksOf(power, ratings, sizing) };
+  const rateGroup = (row, leaves, below) => {
+    const demand = phaseLoad(leaves) * together;
+    const largest = Math.max(0, ...below.map((node) => ratingAmps(ratings.get(node.row.id))));
+    currents.set(row.id, demand);
+    ratings.set(row.id, rate(row, Math.max(demand, largest * loading), groupFloor));
+  };
+  const rateNode = (node) => {
+    node.children.forEach(rateNode);
+    if (node.children.length) rateGroup(node.row, leavesOf(node), node.children);
+    else ratings.set(node.row.id, rate(node.row, currents.get(node.row.id), floorOf(node.row)));
+  };
+  units.forEach(rateNode);
+  if (main) rateGroup(main, units.flatMap(leavesOf), units);
+  return { ratings, currents, checks: checksOf(power, ratings, sizing, oversize) };
 }
 
-function checksOf(power, ratings, sizing){
+function checksOf(power, ratings, sizing, oversize){
   const checks = new Map();
   const add = (id, note) => checks.set(id, [...(checks.get(id) ?? []), note]);
   const curve = sizing.characteristic || "C";
   const limit = 0.3 * (decimal(String(sizing.sensitivity).replace(/ma/i, "")) || 30);
   const leakage = new Map();
+  for (const [id, { need, largest }] of oversize) add(id, { level: "warn", text: `Needs ${formatNumber(need)} A, the largest size is ${formatNumber(largest)} A · left without a rating, type one or split the load` });
   for (const row of power.rows) {
     const product = productOf(row.loadData);
     if (!product) continue;
-    const protector = row.protection === "none" ? power.rows.find((other) => other.id === row.from) : row;
+    const protector = [row, ...ancestors(power.rows, row)].find((entry) => entry.protection !== "none");
     const rcd = [row, ...ancestors(power.rows, row)].find((entry) => entry.protection === "rcd" || entry.protection === "rcbo");
     for (const note of productChecks(row, product, protector?.protection === "mcb" || protector?.protection === "rcbo" ? ratings.get(protector.id) : "", curve, Boolean(rcd))) add(row.id, note);
     if (rcd && product.leakage) leakage.set(rcd.id, (leakage.get(rcd.id) ?? 0) + product.leakage);
@@ -346,7 +449,7 @@ function checksOf(power, ratings, sizing){
   return checks;
 }
 
-function ancestors(rows, row){
+export function ancestors(rows, row){
   const chain = [];
   let current = rows.find((other) => other.id === row.from);
   while (current && !chain.includes(current)) {
@@ -374,6 +477,17 @@ export function loadTags(rows){
   return tags;
 }
 
+/* A low-voltage breaker typed without a tag, e.g. just C6, takes the next free one. */
+export function lvTags(rows){
+  const tags = new Map();
+  let next = Number(nextTag(rows, "-F").slice(2));
+  for (const row of rows) {
+    const lv = lvProtection(row);
+    if (lv) tags.set(row.id, lv.tag || `-F${next++}`);
+  }
+  return tags;
+}
+
 export function loadRoles(row){
   const load = loadOf(row.load);
   if (load.roles) return load.roles;
@@ -392,6 +506,19 @@ export function loadTerminals(row){
 
 function devicePoles(row, lines = poleOf(row.poles).lines){
   return [...Array(lines).fill("L"), ...(poleOf(row.poles).neutral ? ["N"] : [])];
+}
+
+/* Width of the tag, rating and description next to a breaker. */
+function textRoom(row, rating){
+  const note = String(row.description ?? "").replace(/\s+/g, " ").trim();
+  return Math.max(String(row.tag ?? "").length * 6.6, rating.length * 5, note.length * 4.4);
+}
+
+/* How far a page has to start to the right so that the text left of the breaker stays inside the frame. */
+function labelShift(row, text){
+  if (!row || !text) return GRID;
+  const gap = QUALIFIED.has(row.protection) ? 34 : 14;
+  return Math.max(GRID, snapUp(gap + text - LEAD));
 }
 
 function leafOffset(row){
@@ -427,10 +554,14 @@ export function powerTree(power){
   const byId = new Map(rows.map((row) => [row.id, row]));
   const main = rows.find((row) => row.from === "supply") ?? null;
   const onRails = (row) => !row.from || row.from === "supply" || row.from === row.id || !byId.has(row.from) || byId.get(row.from) === main;
-  const isRoot = (row) => onRails(row) || !onRails(byId.get(row.from));
-  const roots = rows.filter((row) => row !== main && isRoot(row));
-  const childrenOf = (row) => rows.filter((other) => other !== main && other.from === row.id && !isRoot(other));
-  return { main, units: roots.map((row) => ({ row, children: childrenOf(row) })) };
+  const parentOf = (row) => row === main || onRails(row) || ancestors(rows, row).includes(row) ? null : byId.get(row.from);
+  const nodeOf = (row) => ({ row, children: rows.filter((other) => parentOf(other) === row).flatMap(childNodes) });
+  const childNodes = (row) => {
+    const node = nodeOf(row);
+    if (row.protection !== "none" || !node.children.length) return [node];
+    return loadOf(row.load).id === "none" ? node.children : [{ row, children: [] }, ...node.children];
+  };
+  return { main, units: rows.filter((row) => row !== main && !parentOf(row)).map(nodeOf) };
 }
 
 export function isPowerShape(shape){
@@ -446,47 +577,20 @@ export function powerPageCount(shapes, paper = paperOf()){
   return last + 1;
 }
 
-export function shiftShapes(shapes, dx){
-  if (!dx) return;
-  const move = (point) => { if (point && Number.isFinite(point.x)) point.x += dx; };
-  for (const shape of shapes) {
-    if (shape.kind === "equipment") shape.x += dx;
-    else if (shape.kind === "pipe") {
-      (shape.points ?? []).forEach(move);
-      move(shape.from);
-      move(shape.to);
-    } else if (Number.isFinite(shape.x)) shape.x += dx;
-  }
-}
-
-export function drawPower(power, nextId, paper = paperOf()){
-  let probe = 0;
-  const { stats } = layoutPower(power, () => ++probe, paper, null);
-  const spread = stats.map((entry) => {
-    if (!entry.calls) return null;
-    const room = entry.span - entry.headers;
-    const even = Math.min(entry.widest + MAX_EXTRA, Math.floor(room / entry.calls / GRID) * GRID);
-    if (even >= entry.widest) return { width: even };
-    return { extra: Math.max(0, Math.min(MAX_EXTRA, Math.floor(entry.free / entry.calls / GRID) * GRID)) };
-  });
-  const { shapes, pages } = layoutPower(power, nextId, paper, spread);
-  return { shapes, pages };
-}
-
-function layoutPower(power, nextId, paper, spread){
+export function drawPower(power, nextId, paper = paperOf(), contacts = new Map()){
   const { supply } = power;
   const lines = supply.phases === 1 ? ["L1"] : PHASES;
   const { main, units } = powerTree(power);
   const { ratings } = powerSizing(power);
   const tags = loadTags(power.rows);
+  const lowVoltage = lvTags(power.rows);
   const label = (row, poles = row.poles) => withPoles(ratings.get(row.id), poles);
   const shapes = [];
   const source = { power: true, sheet: "NAPAJANJE" };
   let owner = null;
-  let phaseTurn = 0;
+  const phases = rowPhases(units, lines);
   const terminalCount = new Map();
   const oneLine = (text) => String(text ?? "").split("\n").map((part) => part.trim()).filter(Boolean).join(" ");
-  const balance = (row) => lines.includes(row.phase) ? row.phase : lines[phaseTurn++ % lines.length];
   const conductorMedium = (label) => label === "N" ? "neutral" : label === "PE" ? "earth" : "wire";
 
   const element = (type, x, y, name, params) => {
@@ -501,7 +605,7 @@ function layoutPower(power, nextId, paper, spread){
   };
   const wire = (from, to, medium = "wire") => pipe(from, to, medium);
   const note = (description, device, width = noteWidth(description, device.width)) => {
-    const shape = noteText(description, device.x, device.y + device.height + 8, width, nextId(), owner ? { ...source, row: owner } : source);
+    const shape = noteText(description, device.x, device.y + device.height + 8, width, nextId(), owner ? { ...source, row: owner } : source, paper.frame.bottom - 2);
     if (shape) shapes.push(shape);
   };
   const port = (shape, side, slot) => ({ id: shape.id, side, offset: (slot + 1) * SLOT });
@@ -514,8 +618,6 @@ function layoutPower(power, nextId, paper, spread){
   };
 
   const pages = [];
-  const anchored = new Map();
-  const anchor = (shape, ...ends) => anchored.set(shape.id, new Set([...(anchored.get(shape.id) ?? []), ...ends]));
   const extras = { sp: false, dc: false };
   const EXTRA = {
     sp: [["SP", Y.top[0], "sp"], ["SN", Y.bottom[1], "sn"]],
@@ -528,8 +630,6 @@ function layoutPower(power, nextId, paper, spread){
       if (!rail) {
         target.rails[key] = pipe({ x: start, y }, { x: target.to, y }, medium);
         if (starts) target.rails[key].railEnds = [1];
-        if (starts) anchor(target.rails[key], "to");
-        else anchor(target.rails[key], "from", "to");
       } else if (start < rail.from.x) rail.from = { ...rail.from, x: start };
     }
   };
@@ -552,35 +652,56 @@ function layoutPower(power, nextId, paper, spread){
     });
     rails.N = pipe({ x: from, y: Y.neutral }, { x: to, y: Y.neutral }, "neutral");
     rails.PE = pipe({ x: from, y: Y.pe }, { x: to, y: Y.pe }, "earth");
-    Object.values(rails).forEach((rail) => anchor(rail, "from", "to"));
-    const created = { index, rails, from, to, cursor: firstColumn(index), limit: to - 10, calls: 0, headers: 0, widest: 0 };
+    const created = { index, rails, from, to };
     pages.push(created);
     for (const kind of Object.keys(extras)) if (extras[kind]) addExtra(created, kind);
     return created;
   };
   let page = openPage();
-  const stretch = (index, width, trim = 0) => {
-    const rule = spread?.[index];
-    if (!rule) return width;
-    return rule.width ? Math.max(width - trim, rule.width) : width + rule.extra;
+  const supplyTerminals = [...lines, "N", "PE"];
+  const laneCount = (row) => devicePoles(row).length;
+  const labelRoom = (row) => {
+    const start = row.protection === "mcb" || row.protection === "fuse" ? 24 : 80;
+    return start + textRoom(row, label(row));
   };
-  const inset = (row, index) => spread?.[index]?.width ? 0 : leafOffset(row);
-  const place = (width, ahead = 0, fixed = false, trim = 0) => {
-    const own = (index) => ahead || fixed ? width : stretch(index, width, trim);
-    if (page.cursor + own(page.index) + (ahead ? stretch(page.index, ahead) : 0) > page.limit && page.cursor > firstColumn(page.index)) page = openPage();
-    const x = page.cursor;
-    page.cursor += own(page.index);
-    if (ahead || fixed) page.headers += width;
-    else {
-      page.calls += 1;
-      page.widest = Math.max(page.widest, width - trim);
-    }
-    return x;
+  const riserRoom = (row, before = null) => 60 + laneCount(row) * SLOT + (before ? snapUp(Math.min(160, Math.max(0, labelRoom(before) - 100))) : 0);
+  /* The supply has the first page to itself. From the second page on every group header and every load takes one column, in drawing order. */
+  const supplyItem = () => {
+    const cableLabel = Math.max(String(supply.cable ?? "").length * 4.4, String(supply.tag ?? "").length * 6.6);
+    const text = main ? textRoom(main, label(main, `${lines.length}p${poleOf(main.poles).neutral ? "+N" : ""}`)) : 0;
+    return { need: snapUp(Math.max(200, LEAD + supplyTerminals.length * SLOT + cableLabel - 40)), upper: LEAD + (supplyTerminals.length + 1) * SLOT, first: labelShift(main, text) };
+  };
+  const leafItem = (row, join = false) => {
+    const text = row.protection === "none" ? 0 : textRoom({ ...row, description: loadOf(row.load).id === "none" ? row.description : "" }, label(row));
+    const shift = labelShift(row, text);
+    const need = leafWidth(row) - leafOffset(row);
+    const upper = loadOf(row.load).cabinet ? need : LEAD + (Math.max(loadTerminals(row).length, devicePoles(row).length) + 1) * SLOT;
+    return { need, upper, before: Math.max(leafOffset(row), shift > GRID ? shift : 0), first: Math.max(leafOffset(row), shift), join };
+  };
+  const itemsOf = (node, parent = null, previous = null) => {
+    if (!node.children.length) return [leafItem(node.row, Boolean(previous))];
+    const lanes = laneCount(node.row);
+    const header = {
+      need: snapUp(LEAD + lanes * SLOT),
+      before: previous ? riserRoom(node.row, previous) : parent ? Math.max(0, lanes * SLOT - 40) : 0,
+      first: parent ? riserRoom(node.row) : GRID,
+      join: Boolean(previous)
+    };
+    return [header, ...node.children.flatMap((child, index) => itemsOf(child, node.row, index ? null : node.row))];
+  };
+  const span = paper.frame.right - 30 - snapUp(paper.frame.left + 4);
+  const places = [
+    ...packPages([supplyItem()], span),
+    ...packPages(units.flatMap((unit) => itemsOf(unit)), span).map((entry) => ({ ...entry, page: entry.page + 1 }))
+  ];
+  const place = () => {
+    const next = places.shift();
+    while (pages.length <= next.page) page = openPage();
+    return { x0: firstColumn(next.page) + next.x, width: next.width };
   };
   const slotX = (x0, slot) => x0 + LEAD + slot * SLOT;
 
-  const supplyTerminals = [...lines, "N", "PE"];
-  const supplyX = place(snapUp(LEAD + (supplyTerminals.length + 1) * SLOT + SUPPLY_TAIL), 0, true);
+  const { x0: supplyX } = place();
   const rails = page.rails;
   let mainDevice = null;
   if (main) {
@@ -609,7 +730,7 @@ function layoutPower(power, nextId, paper, spread){
 
   const railSource = (row, rails) => {
     const pole = poleOf(row.poles);
-    const phase = pole.lines === 1 ? balance(row) : null;
+    const phase = pole.lines === 1 ? phases.get(row.id)[0] : null;
     return {
       line: (index, x) => tap(rails[pole.lines === 1 ? phase : lines[index] ?? lines[0]], x),
       neutral: (x) => tap(rails.N, x),
@@ -617,7 +738,7 @@ function layoutPower(power, nextId, paper, spread){
     };
   };
 
-  const drawLeaf = (row, x0, from, target, top) => {
+  const drawLeaf = (row, { x0, width }, from, target, top) => {
     owner = row.id;
     const rails = target.rails;
     const nested = top !== Y.group;
@@ -639,7 +760,7 @@ function layoutPower(power, nextId, paper, spread){
     let lineOut = protectedLine;
     const switched = String(row.switchedBy ?? "").trim();
     if (switched && !load.cabinet) {
-      const contact = element("protection", ex, device ? top + Y.contactGap : top, switched, { kind: "contact", poles: Array(pole.lines).fill("L"), rating: "", note: "" });
+      const contact = element("protection", ex, device ? top + Y.contactGap : top, switched, { kind: "contact", poles: Array(pole.lines).fill("L"), rating: "", note: "", ...(contacts.has(row.id) ? { index: contacts.get(row.id).number } : {}) });
       for (let index = 0; index < pole.lines; index += 1) wire(protectedLine(index), port(contact, "top", index));
       lineOut = (index) => port(contact, "bottom", Math.min(index, pole.lines - 1));
     }
@@ -685,7 +806,8 @@ function layoutPower(power, nextId, paper, spread){
       const right = unit.x + unit.width;
       const lv = lvProtection(row);
       if (lv) {
-        const breaker = element("protection", right + 3 * SLOT, unit.y - 70, lv.tag, { kind: "mcb", poles: ["L", "L"], rating: withPoles(lv.rating || "C6", "2p"), note: "" });
+        const breaker = element("protection", right + 3 * SLOT, unit.y - 70, lowVoltage.get(row.id), { kind: "mcb", poles: ["L", "L"], rating: withPoles(lv.rating || "C6", "2p"), note: "" });
+        breaker.source = { ...breaker.source, lv: true };
         const first = right + 4 * SLOT;
         const second = right + 5 * SLOT;
         needExtra(target, kind, { [upper]: first, [lower]: second + SLOT });
@@ -713,8 +835,7 @@ function layoutPower(power, nextId, paper, spread){
     const cable = element("cable", ex, Y.cable, loadTag ? `-W.${loadTag.replace(/^-/, "")}` : `-W.${row.tag.replace(/^-/, "")}`, { conductors, cableType });
     const device2 = element("fieldDevice", ex, Y.load, loadTag, { terminals, model: row.loadData, description: "", symbol: load.symbol });
     device2.source = { ...source, row: row.id };
-    const column = x0 - inset(row, target.index) + stretch(target.index, leafWidth(row), leafOffset(row));
-    note(row.description, device2, Math.max(device2.width, column - device2.x - 12));
+    note(row.description, device2, Math.max(device2.width, Math.min(x0 + width - 12, target.to) - device2.x));
     roles.forEach((role, index) => {
       const medium = conductorMedium(role);
       wire(sourceOf(role, index), port(strip, "top", index), medium);
@@ -723,89 +844,129 @@ function layoutPower(power, nextId, paper, spread){
     });
   };
 
-  for (const unit of units) {
-    if (!unit.children.length) {
-      const x0 = place(leafWidth(unit.row), 0, false, leafOffset(unit.row)) + inset(unit.row, page.index);
-      drawLeaf(unit.row, x0, railSource(unit.row, page.rails), page, Y.group);
-      continue;
+  const lanesBelow = (node) => node.children.length ? laneCount(node.row) + Math.max(...node.children.map(lanesBelow)) : 0;
+
+  const newSegment = (level, start) => level.segments.push({ page, start, taps: Array.from({ length: level.count }, () => []) });
+  const syncPage = (level) => {
+    for (let current = level; current; current = current.parent) if (current.segments.at(-1).page !== page) newSegment(current, false);
+  };
+  const tapLane = (level, lane, x) => level.segments.at(-1).taps[lane].push(x);
+  const laneOf = (level, row, index) => {
+    if (level.pole.lines === 1) return 0;
+    if (poleOf(row.poles).lines === 1) return Math.max(0, level.phases.indexOf(phases.get(row.id)[0]));
+    return Math.min(index, level.pole.lines - 1);
+  };
+
+  const planLeaf = (row, level) => {
+    const spot = place();
+    const at = spot.x0;
+    syncPage(level);
+    const pole = poleOf(row.poles);
+    const roles = loadRoles(row);
+    const load = loadOf(row.load);
+    for (let index = 0; index < pole.lines; index += 1) tapLane(level, laneOf(level, row, index), slotX(at, index));
+    if (row.protection === "none") roles.forEach((role, index) => { if (role === "Lp") tapLane(level, laneOf(level, row, 0), slotX(at, index)); });
+    const neutralSlot = pole.neutral ? pole.lines : roles.indexOf("N");
+    if (level.neutral && neutralSlot >= 0) tapLane(level.neutral, level.neutral.pole.lines, load.cabinet ? slotX(at, 0) + (load.kind === "dc" ? SLOT : 0) : slotX(at, neutralSlot));
+    return { row, spot, page };
+  };
+
+  const planGroup = (node, parent, lanes) => {
+    const { row } = node;
+    const { x0 } = place();
+    const pole = poleOf(row.poles);
+    const count = laneCount(row);
+    const level = { row, parent, pole, count, x0, page, phases: phases.get(row.id), offset: parent ? parent.offset + parent.count : 0, lanes, segments: [], buses: [], plans: [] };
+    level.neutral = pole.neutral ? level : parent?.neutral ?? null;
+    level.riser = (index) => slotX(x0, 0) - (index + 2) * SLOT;
+    if (parent) {
+      syncPage(parent);
+      for (let index = 0; index < pole.lines; index += 1) tapLane(parent, laneOf(parent, row, index), level.riser(index));
+      if (pole.neutral && parent.neutral) tapLane(parent.neutral, parent.neutral.pole.lines, level.riser(pole.lines));
     }
-    const widths = unit.children.map(leafWidth);
-    const group = unit.row;
-    const pole = poleOf(group.poles);
-    const own = snapUp(LEAD + devicePoles(group).length * SLOT);
-    const x0 = place(own, widths[0]);
-    const groupPhase = pole.lines === 1 ? balance(group) : null;
-    const ex = x0 + LEAD - SLOT;
-    owner = group.id;
-    const device = element("protection", ex, Y.group, group.tag, { kind: group.protection, poles: devicePoles(group), rating: label(group), note: oneLine(group.description), labels: "right" });
-    for (let index = 0; index < pole.lines; index += 1) wire(tap(page.rails[groupPhase ?? lines[index] ?? lines[0]], slotX(x0, index)), port(device, "top", index));
-    if (pole.neutral) neutralIn(page.rails, device, pole.lines, slotX(x0, 0) - SLOT);
-    const busCount = pole.lines + (pole.neutral ? 1 : 0);
-    const busPhase = (index) => index < pole.lines ? (groupPhase ?? lines[index]) : "N";
-    const segment = (start) => ({ page, start, taps: Array.from({ length: busCount }, () => []), plans: [] });
-    const segments = [segment(true)];
-    segments[0].taps.forEach((list, index) => list.push(slotX(x0, index)));
-    unit.children.forEach((child, position) => {
-      const before = page;
-      const cursor = place(widths[position], 0, false, leafOffset(child));
-      if (page !== before) segments.push(segment(false));
-      const current = segments[segments.length - 1];
-      const childPole = poleOf(child.poles);
-      const childPhase = childPole.lines === 1 && pole.lines === 3 ? (lines.includes(child.phase) ? child.phase : lines[phaseTurn++ % lines.length]) : null;
-      const busLine = (index) => pole.lines === 1 ? 0 : childPhase ? lines.indexOf(childPhase) : Math.min(index, pole.lines - 1);
-      const at = cursor + inset(child, page.index);
-      for (let index = 0; index < childPole.lines; index += 1) current.taps[busLine(index)].push(slotX(at, index));
-      const childRoles = loadRoles(child);
-      if (child.protection === "none") childRoles.forEach((role, index) => { if (role === "Lp") current.taps[busLine(0)].push(slotX(at, index)); });
-      const needsNeutral = childPole.neutral || childRoles.includes("N");
-      const neutralSlot = childPole.neutral ? childPole.lines : childRoles.indexOf("N");
-      if (pole.neutral && needsNeutral) current.taps[pole.lines].push(loadOf(child.load).cabinet ? slotX(at, 0) + (loadOf(child.load).kind === "dc" ? SLOT : 0) : slotX(at, neutralSlot));
-      current.plans.push({ child, x0: at, busLine });
-    });
-    segments.forEach((part, number) => {
-      const continued = number < segments.length - 1;
-      const left = part.page.from;
-      const buses = part.taps.map((xs, index) => {
-        if (!xs.length) return null;
-        const y = Y.bus + (busCount - 1 - index) * Y.busStep;
-        const start = part.start ? Math.min(...xs) : left;
+    newSegment(level, true);
+    level.segments[0].taps.forEach((list, index) => list.push(slotX(x0, index)));
+    level.plans = node.children.map((child) => child.children.length ? planGroup(child, level, lanes) : planLeaf(child.row, level));
+    return level;
+  };
+
+  const drawBuses = (level, device) => {
+    const step = level.lanes.nested ? Math.min(Y.busStep, Math.floor(42 / (level.lanes.total - 1))) : Y.busStep;
+    const top = level.lanes.nested ? Y.nestedBus : Y.bus;
+    const lastUsed = level.segments.findLastIndex((part) => part.taps.some((xs) => xs.length));
+    const parts = level.segments.slice(0, lastUsed + 1);
+    level.buses = parts.map((part, number) => {
+      const drawn = part.taps.map((xs, index) => {
+        const continued = number < lastUsed;
+        if (!xs.length && !parts.slice(number + 1).some((later) => later.taps[index].length)) return null;
+        const y = top + (level.offset + level.count - 1 - index) * step;
+        const start = part.start ? Math.min(...xs) : part.page.from;
         const end = continued ? part.page.to : Math.max(...xs);
         if (end - start < 1) return null;
-        const isNeutral = busPhase(index) === "N";
-        const medium = isNeutral ? "neutral" : part.start ? "wire" : RAIL_MEDIA[busPhase(index)];
-        const bus = pipe({ x: start, y }, { x: end, y }, medium);
-        bus.railEnds = part.start ? [] : [0];
-        if (!part.start) anchor(bus, "from");
-        if (continued) anchor(bus, "to");
-        if (part.start) wire(port(device, "bottom", index), tap(bus, slotX(x0, index)), isNeutral ? "neutral" : "wire");
+        const isNeutral = index >= level.pole.lines;
+        const phase = level.phases[index] ?? level.phases[0];
+        const bus = pipe({ x: start, y }, { x: end, y }, isNeutral ? "neutral" : part.start ? "wire" : RAIL_MEDIA[phase]);
+        bus.railEnds = part.start || level.lanes.nested ? [] : [0];
+        bus.railSize = 8;
+        if (part.start) wire(port(device, "bottom", index), tap(bus, slotX(level.x0, index)), isNeutral ? "neutral" : "wire");
         return bus;
       });
-      const fromBus = (index, x) => buses[index] ? tap(buses[index], x) : port(device, "bottom", index);
-      for (const plan of part.plans) {
-        drawLeaf(plan.child, plan.x0, {
-          line: (index, x) => fromBus(plan.busLine(index), x),
-          neutral: (x) => pole.neutral ? fromBus(pole.lines, x) : tap(part.page.rails.N, x),
-          rails: pole.neutral ? null : part.page.rails
-        }, part.page, Y.device);
+      if (level.lanes.nested && !part.start) {
+        const names = drawn.map((bus, index) => bus && (index < level.pole.lines ? level.phases[index] ?? level.phases[0] : "N")).filter(Boolean).reverse();
+        if (names.length) level.lanes.marks.set(part.page, [...(level.lanes.marks.get(part.page) ?? []), `${level.row.tag}: ${names.join(" ")}`]);
       }
+      return drawn;
     });
-  }
-  for (const entry of pages) {
-    const offset = Math.floor((entry.from + entry.to - firstColumn(entry.index) - entry.cursor) / 2 / GRID) * GRID;
-    if (offset <= 0) continue;
-    const here = (x) => pageIndex(x, paper) === entry.index;
-    for (const shape of shapes) {
-      if (shape.kind === "equipment" || shape.kind === "text") {
-        if (here(shape.x + 1)) shape.x += offset;
-        continue;
-      }
-      const fixed = anchored.get(shape.id);
-      for (const end of ["from", "to"]) {
-        const point = shape[end];
-        if (point && point.id === undefined && Number.isFinite(point.x) && !fixed?.has(end) && here(point.x)) shape[end] = { ...point, x: point.x + offset };
-      }
-      shape.points = (shape.points ?? []).map((point) => here(point.x) ? { ...point, x: point.x + offset } : point);
+    level.device = device;
+  };
+  const fromLane = (level, onPage, lane, x) => {
+    const bus = level.buses[level.segments.findIndex((part) => part.page === onPage)]?.[lane];
+    return bus ? tap(bus, x) : port(level.device, "bottom", lane);
+  };
+  const neutralFrom = (level, onPage, x) => level?.neutral ? fromLane(level.neutral, onPage, level.neutral.pole.lines, x) : tap(onPage.rails.N, x);
+
+  const drawGroup = (level) => {
+    const { row, parent, pole, x0 } = level;
+    const onPage = level.page;
+    owner = row.id;
+    const device = element("protection", x0 + LEAD - SLOT, Y.group, row.tag, { kind: row.protection, poles: devicePoles(row), rating: label(row), note: oneLine(row.description), labels: "right" });
+    if (parent) {
+      devicePoles(row).forEach((role, index) => {
+        const x = level.riser(index);
+        const y = Y.group - 5 - index * 4;
+        const from = role === "N" ? neutralFrom(parent, onPage, x) : fromLane(parent, onPage, laneOf(parent, row, index), x);
+        const feed = wire(from, port(device, "top", index), role === "N" ? "neutral" : "wire");
+        feed.points = [{ x, y }, { x: slotX(x0, index), y }];
+      });
+    } else {
+      for (let index = 0; index < pole.lines; index += 1) wire(tap(onPage.rails[level.phases[index] ?? level.phases[0]], slotX(x0, index)), port(device, "top", index));
+      if (pole.neutral) neutralIn(onPage.rails, device, pole.lines, slotX(x0, 0) - SLOT);
     }
+    drawBuses(level, device);
+    for (const plan of level.plans) {
+      if (plan.plans) drawGroup(plan);
+      else drawLeaf(plan.row, plan.spot, {
+        line: (index, x) => fromLane(level, plan.page, laneOf(level, plan.row, index), x),
+        neutral: (x) => neutralFrom(level, plan.page, x),
+        rails: level.neutral ? null : plan.page.rails
+      }, plan.page, Y.device);
+    }
+  };
+
+  for (const unit of units) {
+    if (unit.children.length) {
+      const lanes = { total: lanesBelow(unit), nested: unit.children.some((child) => child.children.length), marks: new Map() };
+      drawGroup(planGroup(unit, null, lanes));
+      for (const [onPage, marks] of lanes.marks) {
+        /* One line per group, stacked above the buses, so the text stays left of the first riser. */
+        const text = marks.join("\n");
+        const mark = noteText(text, onPage.from, Y.nestedBus - 1 - marks.length * 15, noteWidth(text, 400), nextId(), source);
+        shapes.push(mark);
+      }
+      continue;
+    }
+    const spot = place();
+    drawLeaf(unit.row, spot, railSource(unit.row, page.rails), page, Y.group);
   }
-  return { shapes, pages: pages.length, stats: pages.map((entry) => ({ free: entry.limit - entry.cursor, span: entry.limit - firstColumn(entry.index), calls: entry.calls, headers: entry.headers, widest: entry.widest })) };
+  return { shapes, pages: pages.length, terminals: terminalCount };
 }

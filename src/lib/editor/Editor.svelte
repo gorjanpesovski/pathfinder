@@ -201,6 +201,8 @@
     get sheetShown(){ return sheetShown; },
     get sheetRect(){ return sheetRect; },
     get history(){ return history; },
+    get listEdits(){ return listEdits; },
+    set listEdits(value){ listEdits = value; },
     get editKey(){ return editKey; },
     set editKey(value){ editKey = value; },
     get selectedIds(){ return selectedIds; },
@@ -498,6 +500,8 @@
   let wiringPaper = $state(DEFAULT_PAPER);
   let paper = $derived(paperOf(wiringPaper));
   let electricBoard = $derived(app === "electrical" ? boardSize(shapes, paper) : null);
+  let mounted = $state(false);
+  $effect(() => { mounted = true; });
   let boardWidth = $derived(electricBoard?.width ?? canvasWidth);
   let boardHeight = $derived(electricBoard?.height ?? canvasHeight);
 
@@ -517,10 +521,31 @@
   let sheetRect = $derived(electricBoard ? { x: pageLeft(sheetShown, paper), y: 0, width: paper.width, height: paper.height } : null);
   let sheetTotal = $derived(electricBoard ? Math.max(electricBoard.used, sheetShown + 1, 1) : 1);
 
+  function goToSheet(event){
+    const field = event.currentTarget;
+    const number = parseInt(field.value, 10);
+    if (number) showSheet(Math.min(Math.max(number, 1), sheetTotal) - 1);
+    field.value = sheetShown + 1;
+  }
+
+  function sheetKey(event){
+    event.stopPropagation();
+    if (event.key === "Escape") event.currentTarget.value = sheetShown + 1;
+    if (event.key === "Escape" || event.key === "Enter") event.currentTarget.blur();
+  }
+
+
   $effect(() => {
     if (fitted || viewport.width === 0 || viewport.height === 0) return;
     fitted = true;
     fitContent();
+  });
+
+  let canvasSize = { width: 0, height: 0 };
+  $effect(() => {
+    const size = { width: viewport.width, height: viewport.height };
+    untrack(() => viewport.keepFit(sheetRect ?? { x: 0, y: 0, width: boardWidth, height: boardHeight }, canvasSize));
+    canvasSize = size;
   });
 
   let ghost = $derived.by(() => {
@@ -533,10 +558,11 @@
   });
 
   const history = new History();
+  let listEdits = [];
   let editKey = null;
 
   $effect(() => {
-    const current = JSON.stringify(shapes);
+    const current = JSON.stringify(app === "electrical" ? { shapes, listEdits } : shapes);
     untrack(() => {
       history.observe(current, editKey);
       editKey = null;
@@ -1689,39 +1715,52 @@
   }
 
   .sheet-nav {
-    position: absolute;
-    left: 50%;
-    bottom: 12px;
-    z-index: 5;
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 3px;
+    gap: 1px;
+    padding: 2px;
     border: 1px solid #e2e8f0;
-    border-radius: 8px;
+    border-radius: 7px;
     background: #ffffff;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
-    transform: translateX(-50%);
-    font-size: 13px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+    font-size: 12px;
     font-weight: 600;
     color: #334155;
   }
 
   .sheet-nav span {
-    min-width: 56px;
-    text-align: center;
+    min-width: 28px;
+    padding: 0 4px;
     font-variant-numeric: tabular-nums;
+  }
+
+  .sheet-nav input {
+    width: 32px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    background: #ffffff;
+    color: inherit;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  .sheet-nav input:focus {
+    outline: none;
+    border-color: #1d4ed8;
   }
 
   .sheet-nav button {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
     padding: 0;
     border: none;
-    border-radius: 6px;
+    border-radius: 5px;
     background: transparent;
     color: #334155;
     cursor: pointer;
@@ -2673,7 +2712,7 @@
   {#if !listVisible}
   <Toolbar {tool} onpick={pickTool} onimage={openImagePicker} showHints={showToolHints}
            {elementsOpen} ontoggleelements={() => elementsOpen = !elementsOpen}
-           tools={currentApp.tools} general={GENERAL_TOOLS} special={currentApp.special} pipeLabel={currentApp.pipeLabel ?? null} automations={currentApp.automations}
+           tools={currentApp.tools} general={GENERAL_TOOLS} special={currentApp.special} elementsHint={currentApp.elementsHint} pipeLabel={currentApp.pipeLabel ?? null} automations={currentApp.automations}
            canplacedoors={shapes.some((shape) => shape.kind === "room")}
            canfurnish={shapes.some((shape) => shape.kind === "room" && FURNISHABLE.includes(shape.category))}
            onplacedoors={placeDoors} onfurnish={furnishOffices}
@@ -2853,7 +2892,7 @@
         <rect x="0" y="0" width={boardWidth} height={boardHeight} fill="none"
               stroke="#94A3B8" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none"/>
 
-        {#if electricBoard}
+        {#if electricBoard && mounted}
           <g pointer-events="none">{@html sheetsSvg(electricBoard.pages, electricBoard.used, sheetMeta, paper)}</g>
         {/if}
 
@@ -3175,18 +3214,20 @@
 
       {#if !listVisible}
         <CanvasNotice message={notice}/>
-        <ZoomControls {viewport} onfit={fitContent} onselection={transformBox ? zoomToSelection : null}/>
-      {/if}
-      {#if electricBoard && !wiringListVisible}
-        <div class="sheet-nav" role="group" aria-label="Sheets">
-          <button type="button" aria-label="Previous sheet" title="Previous sheet (Page Up)" disabled={sheetShown === 0} onclick={() => showSheet(sheetShown - 1)}>
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 L5 8 L10 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
-          <span>{sheetShown + 1} / {sheetTotal}</span>
-          <button type="button" aria-label="Next sheet" title="Next sheet (Page Down)" disabled={sheetShown >= sheetLast} onclick={() => showSheet(sheetShown + 1)}>
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 L11 8 L6 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
-        </div>
+        <ZoomControls {viewport} onfit={fitContent} onselection={transformBox ? zoomToSelection : null}>
+          {#if electricBoard}
+            <div class="sheet-nav" role="group" aria-label="Sheets">
+              <button type="button" aria-label="Previous sheet" title="Previous sheet (Page Up)" disabled={sheetShown === 0} onclick={() => showSheet(sheetShown - 1)}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 L5 8 L10 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <input type="text" inputmode="numeric" aria-label="Go to sheet" title="Type a sheet number and press Enter" value={sheetShown + 1} onfocus={(event) => event.currentTarget.select()} onchange={goToSheet} onkeydown={sheetKey}/>
+              <span>/ {sheetTotal}</span>
+              <button type="button" aria-label="Next sheet" title="Next sheet (Page Down)" disabled={sheetShown >= sheetLast} onclick={() => showSheet(sheetShown + 1)}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 L11 8 L6 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          {/if}
+        </ZoomControls>
       {/if}
     </div>
 

@@ -151,14 +151,16 @@ function railLabels(pipe, points){
   const rail = mediumOf(pipe.medium).rail;
   if (!rail || points.length < 2) return [];
   const labels = [];
+  const size = pipe.railSize ?? 12;
+  const lift = size < 12 ? 3 : 5;
   const ends = [[pipe.from, points[0], points[1]], [pipe.to, points[points.length - 1], points[points.length - 2]]];
   ends.forEach(([end, point, next], index) => {
     if (end?.id !== undefined || end?.pipe !== undefined || point.y !== next.y) return;
     if (Array.isArray(pipe.railEnds) && !pipe.railEnds.includes(index)) return;
     const leftward = next.x > point.x;
     const x = leftward ? point.x + 4 : point.x - 4;
-    labels.push({ kind: "label", id: `pipe_${pipe.id}_rail_${index}`, text: rail, x, y: point.y - 5, size: 12, anchor: leftward ? "start" : "end", color: INK,
-      box: { x: leftward ? x : x - 30, y: point.y - 17, width: 30, height: 14 } });
+    labels.push({ kind: "label", id: `pipe_${pipe.id}_rail_${index}`, text: rail, x, y: point.y - lift, size, anchor: leftward ? "start" : "end", color: INK,
+      box: { x: leftward ? x : x - 30, y: point.y - lift - size, width: 30, height: size + 2 } });
   });
   return labels;
 }

@@ -1,7 +1,8 @@
 <script>
   let { tool, onpick, onimage, elementsOpen = false, ontoggleelements, showHints = true,
         tools = null, general = null, special = null, automations = false, canplacedoors = false, canfurnish = false, onplacedoors, onfurnish,
-        pipeLabel = null, variablesOpen = false, ontogglevariables = null, onadddevices = null } = $props();
+        pipeLabel = null, variablesOpen = false, ontogglevariables = null, onadddevices = null,
+        elementsHint = "Open the element library. Click an element, then click on the canvas to place it." } = $props();
 
   const PRIMARY = [
     { id: "select", label: "Select", key: "S", ready: true,
@@ -267,7 +268,7 @@
     </svg>
     <span class="tooltip" role="tooltip">
       <span class="tooltip-title">Elements</span>
-      {#if showHints}<span class="tooltip-hint">Open the element library: doors and furniture by category. Click one, then click inside a room to place it.</span>{/if}
+      {#if showHints}<span class="tooltip-hint">{elementsHint}</span>{/if}
     </span>
   </button>
   {#if ontogglevariables}
