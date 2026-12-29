@@ -117,7 +117,7 @@
         <div class="settings-card">
           {@render textRow("Company", "Shown under the logo.", "company")}
           {@render row("Logo", logoNote || "SVG is best: it stays sharp and also appears in the DXF export.", logoControl)}
-          {@render textRow("Drawing content", "The \"Vsebina načrta\" field.", "content")}
+          {@render textRow("Drawing content", "The \"Vsebina načrta\" field, unless a file has its own under Settings.", "content")}
         </div>
       {:else if section === "files"}
         <h3>New files</h3>

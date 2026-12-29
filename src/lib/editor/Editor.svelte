@@ -71,6 +71,8 @@
   import { OBJECT_CSV_DEFAULTS } from "@pathfinder/network/objectsCsv.js";
   import WiringActions from "@pathfinder/wiring/components/WiringActions.svelte";
   import WiringList from "@pathfinder/wiring/components/WiringList.svelte";
+  import TitleFields from "@pathfinder/wiring/components/TitleFields.svelte";
+  import { cleanTitle } from "@pathfinder/wiring/titleBlock.js";
   import { emptyControl } from "@pathfinder/wiring/control.js";
   import { emptyPower, powerPageCount, LOADS as POWER_LOADS, SIZING_DEFAULTS } from "@pathfinder/wiring/power.js";
   import { PAPERS, DEFAULT_PAPER, paperOf, pageLeft, boardSize, sheetsSvg, sheetDate } from "@pathfinder/diagram/electric/sheet.js";
@@ -187,6 +189,10 @@
     set nextId(value){ nextId = value; },
     get wiringPaper(){ return wiringPaper; },
     set wiringPaper(value){ wiringPaper = value; },
+    get wiringTitle(){ return wiringTitle; },
+    set wiringTitle(value){ wiringTitle = value; },
+    get newFileTitle(){ return newFileTitle; },
+    set newFileTitle(value){ newFileTitle = value; },
     get paper(){ return paper; },
     get electricBoard(){ return electricBoard; },
     get boardWidth(){ return boardWidth; },
@@ -405,7 +411,7 @@
   const { startPlacing, rotatePlacing } = Object.assign(ctx, createPlacement(ctx));
   const { pageShapes, selectPage, addPage, movePage, duplicatePage, renamePage, deletePage, switchApp } = Object.assign(ctx, createPages(ctx));
   const { closeTitleBar, toggleTitleBar, editTitle, setTitle, openSlot, addTitleButton, pickTitleButton, setTitleButton, moveTitleButton, titleButtonPlace, removeTitleButton } = Object.assign(ctx, createTitleBar(ctx));
-  const { confirmSave, currentDocument, projectHash, autosaveToFile, resumeAutosave, setAutosaveFile, saveProject, saveProjectAs, downloadProject, importPages, newProject, openDrawing, renameProject, clearAll, startProject, queueAutosave, untitledName } = Object.assign(ctx, createProject(ctx));
+  const { confirmSave, currentDocument, projectHash, autosaveToFile, resumeAutosave, setAutosaveFile, saveProject, saveProjectAs, downloadProject, importPages, newProject, startNew, openDrawing, renameProject, clearAll, startProject, queueAutosave, untitledName } = Object.assign(ctx, createProject(ctx));
   const { handleKeydown } = Object.assign(ctx, createKeyboard(ctx));
   const { startExport, confirmAtvise } = Object.assign(ctx, createExports(ctx));
   const { cornerCurved, edgeHiddenState, hideEdges, setShapeKind, showRoomNames, setLabelSize, setLabelRotation, setCornerRadius, pointGroup, thermostatState, leaderState, setThermostatLeader, setThermostat, setThermostatSize, setThermostatLink, resolvePart, partBox, removeParts, commonCategory, setCategory, placeDoors, updateDoor, removeDoor, furnishSelected, clearFurniture, furnishOffices, rotateFurniture, removeFurniture, roomAt, snapFurnitureToWall, doorPlacement, startCalibration, cancelCalibration, commitCalibration, resizeDoorsAndFurniture, setRoomName, setRoomSubtitle, numberRooms, commitRename, commitRoomName } = Object.assign(ctx, createFloorplan(ctx));
@@ -498,6 +504,8 @@
   let selectedId = $state(null);
   let nextId = 1;
   let wiringPaper = $state(DEFAULT_PAPER);
+  let wiringTitle = $state({});
+  let newFileTitle = $state(null);
   let paper = $derived(paperOf(wiringPaper));
   let electricBoard = $derived(app === "electrical" ? boardSize(shapes, paper) : null);
   let mounted = $state(false);
@@ -521,6 +529,11 @@
   let sheetRect = $derived(electricBoard ? { x: pageLeft(sheetShown, paper), y: 0, width: paper.width, height: paper.height } : null);
   let sheetTotal = $derived(electricBoard ? Math.max(electricBoard.used, sheetShown + 1, 1) : 1);
 
+  function turnSheet(step){
+    const next = sheetShown + step;
+    if (next >= 0 && next <= sheetLast) showSheet(next);
+  }
+
   function goToSheet(event){
     const field = event.currentTarget;
     const number = parseInt(field.value, 10);
@@ -534,11 +547,15 @@
     if (event.key === "Escape" || event.key === "Enter") event.currentTarget.blur();
   }
 
-
   $effect(() => {
     if (fitted || viewport.width === 0 || viewport.height === 0) return;
     fitted = true;
     fitContent();
+  });
+
+  /* A fitted sheet counts as 100%. */
+  $effect(() => {
+    viewport.base = sheetRect && viewport.width && viewport.height ? viewport.fitted(sheetRect, viewport.width, viewport.height).zoom : 1;
   });
 
   let canvasSize = { width: 0, height: 0 };
@@ -932,7 +949,7 @@
   });
 
   let powerPages = $derived(app === "electrical" ? powerPageCount(shapes, paper) : 0);
-  let supplyNote = $derived(`Sistem: ${powerList.supply.system} · ${powerList.supply.phases === 1 ? "230 V" : "400/230 V"}, 50 Hz`);
+  let supplyNote = $derived(`${powerList.supply.phases === 1 ? "1x230" : "3x230/400"}; 50Hz; ${powerList.supply.system}`);
   let sheetTitles = $derived.by(() => {
     const titles = Array.from({ length: powerPages }, () => "");
     for (const shape of shapes) {
@@ -942,7 +959,8 @@
     }
     return titles;
   });
-  let sheetMeta = $derived({ project: documentName ?? "", company: preferences.company, logo: titleLogo(), content: preferences.content, date: sheetDate(), pages: sheetTitles, notes: sheetTitles.map((title) => title === "NAPAJANJE" ? supplyNote : "") });
+  let titleDefaults = $derived({ project: documentName ?? "", content: preferences.content, date: sheetDate() });
+  let sheetMeta = $derived({ ...titleDefaults, ...cleanTitle(wiringTitle), company: preferences.company, logo: titleLogo(), pages: sheetTitles, notes: sheetTitles.map((title) => title === "NAPAJANJE" ? supplyNote : "") });
 
   let listEdit = $derived.by(() => {
     if (app !== "electrical" || selectedShapes.length !== 1) return null;
@@ -1404,6 +1422,10 @@
     border: 1px solid #e2e8f0;
     border-radius: 10px;
     background: #ffffff;
+  }
+
+  .settings-card.padded {
+    padding: 18px 20px;
   }
 
   .setting {
@@ -2712,7 +2734,7 @@
   {#if !listVisible}
   <Toolbar {tool} onpick={pickTool} onimage={openImagePicker} showHints={showToolHints}
            {elementsOpen} ontoggleelements={() => elementsOpen = !elementsOpen}
-           tools={currentApp.tools} general={GENERAL_TOOLS} special={currentApp.special} elementsHint={currentApp.elementsHint} pipeLabel={currentApp.pipeLabel ?? null} automations={currentApp.automations}
+           tools={currentApp.tools} general={GENERAL_TOOLS} special={currentApp.special} elementsHint={currentApp.elementsHint} panHint={currentApp.panHint} pipeLabel={currentApp.pipeLabel ?? null} automations={currentApp.automations}
            canplacedoors={shapes.some((shape) => shape.kind === "room")}
            canfurnish={shapes.some((shape) => shape.kind === "room" && FURNISHABLE.includes(shape.category))}
            onplacedoors={placeDoors} onfurnish={furnishOffices}
@@ -2858,7 +2880,7 @@
       <svg class="preview-svg" class:drawing bind:this={svgEl}
            width="100%" height="100%"
            role="application" aria-label="Drawing canvas"
-           use:panZoom={{ viewport, panTool: tool === "pan" }}
+           use:panZoom={{ viewport, panTool: tool === "pan", onpage: electricBoard ? turnSheet : null }}
            onpointerdowncapture={commitFields} onpointerdown={handleDown} onpointermove={handleMove} onpointerleave={handleLeave}
            ondragover={variableOver} ondragleave={variableLeave} ondrop={variableDrop}
            oncontextmenu={openArrange}>
@@ -3459,6 +3481,11 @@
             {/snippet}
             {@render settingRow("Sheet size", "Size of every wiring page, on screen and when printing. Pages already drawn keep their positions, so change it before generating.", paperControl)}
           </div>
+          <h4>Title block</h4>
+          <p class="settings-note">Printed on every sheet. An empty field shows the grey text. Page titles and numbers fill in by themselves; the logo and company are in Preferences.</p>
+          <div class="settings-card padded">
+            <TitleFields title={wiringTitle} defaults={titleDefaults} onchange={(key, value) => wiringTitle[key] = value}/>
+          </div>
           <h4>Protection sizing</h4>
           <p class="settings-note">Used for every Rating left empty in the wiring list.</p>
           <div class="settings-card">
@@ -3584,6 +3611,18 @@
 
 {#if preferencesOpen}
   <PreferencesDialog onclose={() => preferencesOpen = false}/>
+{/if}
+
+{#if newFileTitle}
+  <Modal title="New wiring diagram" subtitle="For the title block of every sheet. You can change it later under File, Settings, Wiring diagram." width={560} onclose={() => newFileTitle = null}>
+    <form id="new-file-form" onsubmit={(e) => { e.preventDefault(); startNew($state.snapshot(newFileTitle)); }}>
+      <TitleFields title={newFileTitle} defaults={{ content: preferences.content, date: sheetDate() }} onchange={(key, value) => newFileTitle[key] = value}/>
+    </form>
+    {#snippet footer()}
+      <button type="button" class="modal-button" onclick={() => newFileTitle = null}>Cancel</button>
+      <button type="submit" class="modal-button primary" form="new-file-form">Create</button>
+    {/snippet}
+  </Modal>
 {/if}
 
 {#if saveDialog}

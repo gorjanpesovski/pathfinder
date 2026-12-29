@@ -1,5 +1,7 @@
 const WHEEL_SPEED = 0.0015;
 const PINCH_SPEED = 0.01;
+const PAGE_SCROLL = 50;
+const PAGE_PAUSE = 120;
 
 function claimsSpace(target){
   return target instanceof HTMLInputElement
@@ -12,6 +14,9 @@ function claimsSpace(target){
 export function panZoom(node, params){
   let viewport = params.viewport;
   let panTool = params.panTool;
+  let onpage = params.onpage;
+  let scrolled = 0;
+  let pagedAt = 0;
   let spaceHeld = false;
   let drag = null;
   let swallowClick = false;
@@ -30,9 +35,25 @@ export function panZoom(node, params){
   function onWheel(event){
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1;
-    const speed = event.ctrlKey ? PINCH_SPEED : WHEEL_SPEED;
+    if (onpage && !event.ctrlKey && !event.metaKey) {
+      turnPage(event, event.deltaY * unit);
+      return;
+    }
+    /* On a canvas with pages Ctrl is also held with a mouse wheel, whose steps are much larger than those of a pinch. */
+    const pinch = event.ctrlKey && !(onpage && Math.abs(event.deltaY * unit) >= PAGE_SCROLL);
+    const speed = pinch ? PINCH_SPEED : WHEEL_SPEED;
     const factor = Math.exp(-event.deltaY * unit * speed);
     viewport.zoomAt(localPoint(event), viewport.zoom * factor);
+  }
+
+  /* One page per wheel step. A touchpad sends many small steps, so they add up and pause after a page. */
+  function turnPage(event, distance){
+    if (event.buttons || event.timeStamp - pagedAt < PAGE_PAUSE) return;
+    scrolled = Math.sign(distance) === Math.sign(scrolled) ? scrolled + distance : distance;
+    if (Math.abs(scrolled) < PAGE_SCROLL) return;
+    pagedAt = event.timeStamp;
+    onpage(Math.sign(scrolled));
+    scrolled = 0;
   }
 
   function onPointerDown(event){
@@ -110,6 +131,7 @@ export function panZoom(node, params){
     update(next){
       viewport = next.viewport;
       panTool = next.panTool;
+      onpage = next.onpage;
       paint();
     },
     destroy(){

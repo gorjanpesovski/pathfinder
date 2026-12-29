@@ -61,7 +61,7 @@ export function printSheets(shapes, meta = {}, paper = paperOf()){
   document.body.append(frame);
   const doc = frame.contentDocument;
   doc.open();
-  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeXml(meta.project || "Vezalna shema")}</title><style>@page { size: ${paper.id} landscape; margin: 0; } html, body { margin: 0; padding: 0; } svg { display: block; width: ${width}mm; height: ${height}mm; break-after: page; page-break-after: always; } svg:last-child { break-after: auto; page-break-after: auto; }</style></head><body>${pages.join("")}</body></html>`);
+  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeXml(String(meta.project || "Vezalna shema").replace(/\s+/g, " "))}</title><style>@page { size: ${paper.id} landscape; margin: 0; } html, body { margin: 0; padding: 0; } svg { display: block; width: ${width}mm; height: ${height}mm; break-after: page; page-break-after: always; } svg:last-child { break-after: auto; page-break-after: auto; }</style></head><body>${pages.join("")}</body></html>`);
   doc.close();
   const view = frame.contentWindow;
   const cleanup = () => setTimeout(() => frame.remove(), 1000);

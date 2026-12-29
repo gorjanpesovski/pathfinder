@@ -60,6 +60,7 @@ export const APPS = [
     special: ["pipe"],
     specialShortcuts: { p: "pipe" },
     elements: ELECTRIC_GROUPS,
+    panHint: "Drag to move the view. Middle mouse or Space + drag also pans. The wheel changes the page, Ctrl + wheel zooms.",
     elementsHint: "Open the element library: electrical symbols by category. Click one, then click on the drawing to place it.",
     views: [{ id: "drawing", label: "Drawing" }, { id: "io", label: "Wiring list" }],
     pipeLabel: "Wire",

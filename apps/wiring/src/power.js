@@ -1,5 +1,5 @@
 import { SLOT, PROTECTION_KINDS, PSU_PORTS, electricSize } from "@pathfinder/diagram/electric/symbols.js";
-import { paperOf, pageLeft, pageIndex, noteText, noteWidth } from "@pathfinder/diagram/electric/sheet.js";
+import { paperOf, pageLeft, pageIndex, location, noteText, noteWidth } from "@pathfinder/diagram/electric/sheet.js";
 import { packPages, snapUp } from "./grid.js";
 import { normalizeGroups } from "./rowGroups.js";
 import { productOf, inrushFloor, productChecks } from "./loadProducts.js";
@@ -103,6 +103,8 @@ const GRID = 20;
 const LEAD = 60;
 const QUALIFIED = new Set(["mcb", "mpcb", "rcbo"]);
 const TAIL = 20;
+/* Room between the frame and a feeder line for its arrow and page reference. */
+export const RAIL_ROOM = 34;
 
 function withPoles(rating, poles){
   const text = String(rating ?? "").trim();
@@ -262,7 +264,12 @@ export function normalizePower(data){
   if (!data || typeof data !== "object") return base;
   const supply = { ...base.supply, ...(data.supply ?? {}) };
   supply.phases = supply.phases === 1 ? 1 : 3;
+  /* The elements have their own terminal strip after the one of the supply: -X0, then -X1. */
+  const first = String(supply.incoming ?? "").trim() || SUPPLY_DEFAULTS.incoming;
+  const shared = (strip) => String(strip ?? "").trim() === first;
+  if (shared(supply.strip)) supply.strip = freeTag(first, new Set([first]));
   const rows = Array.isArray(data.rows) ? data.rows.filter((row) => row && typeof row === "object").map((row) => newPowerRow([], { ...row, id: typeof row.id === "string" && row.id ? row.id : uid() })) : [];
+  for (const row of rows) if (shared(row.strip)) row.strip = "";
   return { supply, rows, groups: normalizeGroups(data.groups, rows), sizing: sizingOf(data) };
 }
 
@@ -598,6 +605,7 @@ export function drawPower(power, nextId, paper = paperOf(), contacts = new Map()
     shapes.push(shape);
     return shape;
   };
+  const feeder = (from, to, medium) => Object.assign(pipe(from, to, medium), { feeder: true });
   const pipe = (from, to, medium) => {
     const shape = { id: nextId(), kind: "pipe", from, to, points: [], medium, width: WIRE_WIDTH, source };
     shapes.push(shape);
@@ -628,7 +636,7 @@ export function drawPower(power, nextId, paper = paperOf(), contacts = new Map()
       const start = starts?.[key] ?? target.from;
       const rail = target.rails[key];
       if (!rail) {
-        target.rails[key] = pipe({ x: start, y }, { x: target.to, y }, medium);
+        target.rails[key] = feeder({ x: start, y }, { x: target.to, y }, medium);
         if (starts) target.rails[key].railEnds = [1];
       } else if (start < rail.from.x) rail.from = { ...rail.from, x: start };
     }
@@ -643,15 +651,15 @@ export function drawPower(power, nextId, paper = paperOf(), contacts = new Map()
   const openPage = () => {
     const index = pages.length;
     const left = pageLeft(index, paper);
-    const from = left + paper.frame.left + GRID;
-    const to = left + paper.frame.right - GRID;
+    const from = left + paper.frame.left + RAIL_ROOM;
+    const to = left + paper.frame.right - RAIL_ROOM;
     const rails = {};
     lines.forEach((phase, position) => {
       const y = Y.rails + position * Y.railStep;
-      rails[phase] = pipe({ x: from, y }, { x: to, y }, RAIL_MEDIA[phase]);
+      rails[phase] = feeder({ x: from, y }, { x: to, y }, RAIL_MEDIA[phase]);
     });
-    rails.N = pipe({ x: from, y: Y.neutral }, { x: to, y: Y.neutral }, "neutral");
-    rails.PE = pipe({ x: from, y: Y.pe }, { x: to, y: Y.pe }, "earth");
+    rails.N = feeder({ x: from, y: Y.neutral }, { x: to, y: Y.neutral }, "neutral");
+    rails.PE = feeder({ x: from, y: Y.pe }, { x: to, y: Y.pe }, "earth");
     const created = { index, rails, from, to };
     pages.push(created);
     for (const kind of Object.keys(extras)) if (extras[kind]) addExtra(created, kind);
@@ -897,8 +905,8 @@ export function drawPower(power, nextId, paper = paperOf(), contacts = new Map()
     const parts = level.segments.slice(0, lastUsed + 1);
     level.buses = parts.map((part, number) => {
       const drawn = part.taps.map((xs, index) => {
-        const continued = number < lastUsed;
-        if (!xs.length && !parts.slice(number + 1).some((later) => later.taps[index].length)) return null;
+        const continued = parts.slice(number + 1).some((later) => later.taps[index].length);
+        if (!xs.length && !continued) return null;
         const y = top + (level.offset + level.count - 1 - index) * step;
         const start = part.start ? Math.min(...xs) : part.page.from;
         const end = continued ? part.page.to : Math.max(...xs);
@@ -908,6 +916,12 @@ export function drawPower(power, nextId, paper = paperOf(), contacts = new Map()
         const bus = pipe({ x: start, y }, { x: end, y }, isNeutral ? "neutral" : part.start ? "wire" : RAIL_MEDIA[phase]);
         bus.railEnds = part.start || level.lanes.nested ? [] : [0];
         bus.railSize = 8;
+        bus.railRefs = [part.start ? "" : location(parts[number - 1].page.to, paper), continued ? location(parts[number + 1].page.from, paper) : ""];
+        bus.refSize = 8;
+        /* Lines closer together than the text share the reference of their neighbour. */
+        const labelled = level.lanes.labelled.get(part.page) ?? [];
+        bus.refHidden = labelled.some((other) => Math.abs(other - y) < 9);
+        if (!bus.refHidden && bus.railRefs.some(Boolean)) level.lanes.labelled.set(part.page, [...labelled, y]);
         if (part.start) wire(port(device, "bottom", index), tap(bus, slotX(level.x0, index)), isNeutral ? "neutral" : "wire");
         return bus;
       });
@@ -955,7 +969,7 @@ export function drawPower(power, nextId, paper = paperOf(), contacts = new Map()
 
   for (const unit of units) {
     if (unit.children.length) {
-      const lanes = { total: lanesBelow(unit), nested: unit.children.some((child) => child.children.length), marks: new Map() };
+      const lanes = { total: lanesBelow(unit), nested: unit.children.some((child) => child.children.length), marks: new Map(), labelled: new Map() };
       drawGroup(planGroup(unit, null, lanes));
       for (const [onPage, marks] of lanes.marks) {
         /* One line per group, stacked above the buses, so the text stays left of the first riser. */

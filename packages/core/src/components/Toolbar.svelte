@@ -2,7 +2,7 @@
   let { tool, onpick, onimage, elementsOpen = false, ontoggleelements, showHints = true,
         tools = null, general = null, special = null, automations = false, canplacedoors = false, canfurnish = false, onplacedoors, onfurnish,
         pipeLabel = null, variablesOpen = false, ontogglevariables = null, onadddevices = null,
-        elementsHint = "Open the element library. Click an element, then click on the canvas to place it." } = $props();
+        elementsHint = "Open the element library. Click an element, then click on the canvas to place it.", panHint = null } = $props();
 
   const PRIMARY = [
     { id: "select", label: "Select", key: "S", ready: true,
@@ -224,7 +224,7 @@
         {#if entry.key}<kbd>{entry.key}</kbd>{/if}
         {#if !entry.ready}<span class="soon">coming soon</span>{/if}
       </span>
-      {#if entry.hint && showHints}<span class="tooltip-hint">{entry.hint}</span>{/if}
+      {#if entry.hint && showHints}<span class="tooltip-hint">{entry.id === "pan" && panHint ? panHint : entry.hint}</span>{/if}
     </span>
   </button>
 {/snippet}

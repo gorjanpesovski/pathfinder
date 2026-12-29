@@ -2,7 +2,7 @@ import { SLOT, electricSize, changeoverNumbers } from "@pathfinder/diagram/elect
 import { paperOf, pageLeft, pageIndex, location, noteText, noteWidth } from "@pathfinder/diagram/electric/sheet.js";
 import { packPages, snapUp } from "./grid.js";
 import { normalizeGroups } from "./rowGroups.js";
-import { loadOf } from "./power.js";
+import { RAIL_ROOM, loadOf } from "./power.js";
 
 const range = (prefix, from, to) => Array.from({ length: to - from + 1 }, (_, index) => `${prefix}${from + index}`);
 
@@ -530,6 +530,10 @@ export function drawControl(source, power, nextId, paper = paperOf(), firstPage 
 
   const pages = [];
   let page = null;
+  const feeder = (index, y, medium) => {
+    const left = pageLeft(index, paper);
+    return Object.assign(pipe({ x: left + paper.frame.left + RAIL_ROOM, y }, { x: left + paper.frame.right - RAIL_ROOM, y }, medium), { feeder: true });
+  };
   const openPage = (ctrl, sheet, rails = media) => {
     const outer = owner;
     owner = null;
@@ -537,12 +541,12 @@ export function drawControl(source, power, nextId, paper = paperOf(), firstPage 
     const left = pageLeft(index, paper);
     const from = left + paper.frame.left + 20;
     const to = left + paper.frame.right - 20;
-    const plus = pipe({ x: from, y: Y.rail }, { x: to, y: Y.rail }, rails.plus);
-    const minus = pipe({ x: from, y: Y.neutral }, { x: to, y: Y.neutral }, rails.minus);
+    const plus = feeder(index, Y.rail, rails.plus);
+    const minus = feeder(index, Y.neutral, rails.minus);
     const start = snapUp(from + 20);
     const model = modelOf(ctrl.model);
     const box = element("controller", start + 20, Y.controller, ctrl.tag || "-N1", { model: [model.gateway ? model.label : `Controller ${model.label}`, model.part ? `(${model.part})` : ""].filter(Boolean).join(" "), terminals: [], marks: [] }, sheet);
-    const created = { index, from, to, start, plus, minus, rails, bus: null, busEnd: start, ctrl, model, box, terms: new Map(), grounds: new Map(), coils: new Map(), cursor: start, limit: to - 10, sheet };
+    const created = { index, to, start, plus, minus, rails, bus: null, busEnd: start, ctrl, model, box, terms: new Map(), grounds: new Map(), coils: new Map(), cursor: start, limit: to - 10, sheet };
     pages.push(created);
     page = created;
     owner = outer;
@@ -675,7 +679,7 @@ export function drawControl(source, power, nextId, paper = paperOf(), firstPage 
 
   const earthRail = (target) => {
     if (!target.earth) {
-      target.earth = pipe({ x: target.from, y: Y.pe }, { x: target.to, y: Y.pe }, "earth");
+      target.earth = feeder(target.index, Y.pe, "earth");
     }
     return target.earth;
   };
@@ -1084,7 +1088,22 @@ export function drawControl(source, power, nextId, paper = paperOf(), firstPage 
   }
 }
 
+/* Every feeder line names the page it comes from and the page it goes to: the nearest ones with the same line. */
+function feederReferences(shapes, paper){
+  const lines = new Map();
+  for (const shape of shapes) if (shape.feeder) lines.set(shape.medium, [...(lines.get(shape.medium) ?? []), shape]);
+  for (const list of lines.values()) {
+    list.sort((a, b) => a.to.x - b.to.x);
+    list.forEach((shape, index) => {
+      const before = list[index - 1];
+      const after = list[index + 1];
+      shape.railRefs = [before ? location(before.to.x, paper) : "", after ? location(after.from.x, paper) : ""];
+    });
+  }
+}
+
 export function crossReference(shapes, paper = paperOf()){
+  feederReferences(shapes, paper);
   const where = (shape) => location(shape.x + shape.width / 2, paper);
   const coils = shapes.filter((shape) => shape.kind === "equipment" && shape.type === "relayCoil" && shape.source?.control);
   const coilByName = new Map(coils.map((coil) => [coil.name, coil]));

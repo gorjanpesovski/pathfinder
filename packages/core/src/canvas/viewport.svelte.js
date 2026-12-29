@@ -7,6 +7,8 @@ export class Viewport {
   x = $state(0);
   y = $state(0);
   zoom = $state(1);
+  /* The zoom that is shown as 100%. */
+  base = $state(1);
   width = $state(0);
   height = $state(0);
 
@@ -44,7 +46,7 @@ export class Viewport {
   }
 
   resetZoom(){
-    this.zoomAt(this.center, 1);
+    this.zoomAt(this.center, this.base);
   }
 
   fit(bounds, padding = 40){

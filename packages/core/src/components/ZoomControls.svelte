@@ -5,7 +5,7 @@
 
   const STEP = 1.25;
 
-  let percent = $derived(Math.round(viewport.zoom * 100));
+  let percent = $derived(Math.round(viewport.zoom / viewport.base * 100));
   let menuOpen = $state(false);
   let root = $state(null);
 

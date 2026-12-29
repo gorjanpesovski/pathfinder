@@ -6,6 +6,7 @@ import { targetsOf } from "@pathfinder/diagram/target.js";
 import { PAPERS } from "@pathfinder/diagram/electric/sheet.js";
 import { normalizePower } from "@pathfinder/wiring/power.js";
 import { normalizeControl } from "@pathfinder/wiring/control.js";
+import { cleanTitle } from "@pathfinder/wiring/titleBlock.js";
 import { hashText, fileAccess, rememberFile, recallFile } from "@pathfinder/core/fileStore.js";
 import { loadText, loadFlag, saveText } from "@pathfinder/core/settings.js";
 import { freezePipes } from "@pathfinder/diagram/route.js";
@@ -55,6 +56,7 @@ export function createProject(ctx){
   }
 
   function projectSettings(){
+    const title = cleanTitle(ctx.wiringTitle);
     return {
       grid: { size: ctx.gridSize, majorEvery: ctx.majorEvery, show: ctx.showGrid, snap: ctx.snapToGrid, minorColor: ctx.gridMinorColor, majorColor: ctx.gridMajorColor },
       titleBar: $state.snapshot(ctx.titleBarConfig),
@@ -64,7 +66,7 @@ export function createProject(ctx){
         furnitureOpacity: ctx.furnitureOpacity, unitsPerMetre: ctx.unitsPerMetre, floorWallWidth: ctx.floorWallWidth, roomWallWidth: ctx.roomWallWidth, wallStroke: ctx.wallStroke, wallWidth: ctx.wallWidth
       },
       hydronic: { library: ctx.hydronicLibrary, nodePrefix: ctx.nodePrefix, pgdPrefix: ctx.pgdPrefix, pgdFloat: ctx.pgdFloat, targets: $state.snapshot(ctx.exportTargets), flowColours: ctx.flowColours, variableSources: $state.snapshot(ctx.variableSources) },
-      wiring: { paper: ctx.wiringPaper },
+      wiring: { paper: ctx.wiringPaper, ...(Object.keys(title).length ? { title } : {}) },
       network: { connect: $state.snapshot(ctx.connectBase), folder: ctx.connectFolder }
     };
   }
@@ -109,6 +111,7 @@ export function createProject(ctx){
     ctx.connectBase = { source: text(settings?.network?.connect?.source, "Connect"), namespace: text(settings?.network?.connect?.namespace, "1") };
     ctx.connectFolder = typeof settings?.network?.folder === "string" ? settings.network.folder : "";
     ctx.wiringPaper = PAPERS[settings?.wiring?.paper] ? settings.wiring.paper : preferences.paper;
+    ctx.wiringTitle = cleanTitle(settings?.wiring?.title);
     ctx.titleBarConfig = titleBarSettings(settings?.titleBar);
   }
 
@@ -502,7 +505,14 @@ export function createProject(ctx){
     const filled = (content.shapes?.length ?? 0) > 0 || Boolean(content.pages?.list.some((page) => page.shapes.length)) || (owns("io") && (ctx.ioPoints.length > 0 || ctx.ioBranchList.length > 0));
     const pending = ctx.unsaved && filled && !(ctx.autosaveFile && ctx.fileHandle && ctx.fileAccessState === "granted");
     if (pending && !window.confirm(`Start a new ${ctx.currentApp.label} file? Unsaved changes in "${ctx.projectTitle}" will be lost.`)) return;
+    if (ctx.app === "electrical") ctx.newFileTitle = {};
+    else startNew();
+  }
+
+  function startNew(title = null){
+    ctx.newFileTitle = null;
     applyDocument(blankPart(ctx.app));
+    if (title) ctx.wiringTitle = cleanTitle(title);
     linkFile(null);
     ctx.savedHash = "";
     ctx.showFileNotice(`New ${ctx.currentApp.label} file`);
@@ -554,5 +564,5 @@ export function createProject(ctx){
     ctx.selectedId = null;
   }
 
-  return { openSaveDialog, confirmSave, untitledName, projectSettings, applySettings, currentDocument, applyDocument, leaveApp, enterApp, startProject, queueAutosave, flushAutosave, projectHash, autosaveToFile, linkFile, ensureAccess, resumeAutosave, setAutosaveFile, FILE_TYPES, PICKER_ID, saveFailed, writeProject, saveProject, saveProjectAs, downloadProject, prepareShapes, readProjectFile, readParts, importPages, pickFileText, newProject, openDrawing, renameProject, clearAll };
+  return { openSaveDialog, confirmSave, untitledName, projectSettings, applySettings, currentDocument, applyDocument, leaveApp, enterApp, startProject, queueAutosave, flushAutosave, projectHash, autosaveToFile, linkFile, ensureAccess, resumeAutosave, setAutosaveFile, FILE_TYPES, PICKER_ID, saveFailed, writeProject, saveProject, saveProjectAs, downloadProject, prepareShapes, readProjectFile, readParts, importPages, pickFileText, newProject, startNew, openDrawing, renameProject, clearAll };
 }

@@ -158,11 +158,31 @@ function railLabels(pipe, points){
     if (end?.id !== undefined || end?.pipe !== undefined || point.y !== next.y) return;
     if (Array.isArray(pipe.railEnds) && !pipe.railEnds.includes(index)) return;
     const leftward = next.x > point.x;
-    const x = leftward ? point.x + 4 : point.x - 4;
+    const x = leftward ? point.x + 4 : point.x - (pipe.railRefs?.[index] ? 10 : 4);
     labels.push({ kind: "label", id: `pipe_${pipe.id}_rail_${index}`, text: rail, x, y: point.y - lift, size, anchor: leftward ? "start" : "end", color: INK,
       box: { x: leftward ? x : x - 30, y: point.y - lift - size, width: 30, height: size + 2 } });
   });
   return labels;
+}
+
+/* Arrows at the ends of a feeder line, with the page and column it comes from or goes to. */
+function railArrows(pipe, points){
+  if (!pipe.railRefs || points.length < 2) return [];
+  const size = pipe.refSize ?? 10;
+  const wing = Math.min(4, size / 2);
+  const ends = [points[0], points[points.length - 1]];
+  return ends.flatMap((point, index) => {
+    const text = pipe.railRefs[index];
+    if (!text) return [];
+    const x = index ? point.x + 4 : point.x - 9;
+    const width = text.length * size * 0.56;
+    const items = [
+      { kind: "pipe", id: `pipe_${pipe.id}_ref_arrow_${index}`, points: [{ x: point.x - 6, y: point.y - wing }, { x: point.x, y: point.y }, { x: point.x - 6, y: point.y + wing }], color: INK, width: 1.2, dash: false, dashArray: null, overlay: true },
+      { kind: "label", id: `pipe_${pipe.id}_ref_${index}`, text, x, y: point.y + size * 0.35, size, anchor: index ? "start" : "end", color: INK,
+        box: { x: index ? x : x - width, y: point.y - size / 2, width, height: size } }
+    ];
+    return pipe.refHidden ? items.slice(0, 1) : items;
+  });
 }
 
 function cornerOf(junction, junctions, byId, routes){
@@ -307,7 +327,7 @@ export function buildScene(shapes, style = HYDRONIC_STYLE, options = {}){
   }
 
   for (const { pipe, route } of pipes) {
-    if (electricPipes.has(pipe.id)) items.push(...railLabels(pipe, touchRoute(route, pipe, byId)).map((label) => ({ ...label, owner: pipe.id })));
+    if (electricPipes.has(pipe.id)) items.push(...[...railLabels(pipe, touchRoute(route, pipe, byId)), ...railArrows(pipe, touchRoute(route, pipe, byId))].map((item) => ({ ...item, owner: pipe.id })));
   }
 
   const network = pipes

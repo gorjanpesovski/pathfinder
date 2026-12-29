@@ -68,6 +68,7 @@
 	@supports (appearance: base-select) {
 		:global(select:not([multiple]):not([size])) {
 			appearance: base-select;
+			align-items: center;
 			min-width: 0;
 			white-space: nowrap;
 			/* Cuts long text at the padding, so it never runs under the arrow. */

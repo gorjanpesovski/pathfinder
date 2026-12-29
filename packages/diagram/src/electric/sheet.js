@@ -7,13 +7,13 @@ export const PAPERS = {
     id: "A4", mm: [297, 210], width: 1188, height: 840, gap: 112,
     frame: { left: 36, top: 36, right: 1168, bottom: 748, outer: 20, footer: 820 },
     columns: 9, rows: ["A", "B", "C", "D", "E", "F"],
-    cells: { company: 200, content: 200, page: 150, project: 288, date: 110, number: 100, sheet: 100 }
+    cells: [160, 150, 130, 240, 160, 128, 90, 90]
   },
   A3: {
     id: "A3", mm: [420, 297], width: 1680, height: 1188, gap: 120,
     frame: { left: 36, top: 36, right: 1660, bottom: 1096, outer: 20, footer: 1168 },
     columns: 9, rows: ["A", "B", "C", "D", "E", "F"],
-    cells: { company: 250, content: 300, page: 210, project: 430, date: 150, number: 150, sheet: 150 }
+    cells: [230, 215, 185, 340, 230, 180, 130, 130]
   }
 };
 
@@ -71,15 +71,44 @@ function line(x1, y1, x2, y2, width = 1){
   return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${INK}" stroke-width="${width}"/>`;
 }
 
+/* The title block from left to right. A cell has one field over its whole height or two above each other. */
 const TITLE_CELLS = [
-  { key: "company", label: "" },
-  { key: "content", label: "Vsebina načrta:" },
-  { key: "page", label: "Opis strani:" },
-  { key: "project", label: "Projekt:" },
-  { key: "date", label: "Datum:" },
-  { key: "number", label: "Št. načrta:" },
-  { key: "sheet", label: "Stran:" }
+  [],
+  [{ key: "content", label: "Vsebina načrta:", size: 13 }],
+  [{ key: "page", label: "Opis strani:" }, { key: "date", label: "Datum:" }],
+  [{ key: "project", label: "Projekt:", size: 15 }],
+  [{ label: "Risal:" }, { label: "Pregledal:" }],
+  "logo",
+  [{ key: "phase", label: "Faza:" }, { key: "number", label: "Št. načrta:" }],
+  [{ key: "sheet", label: "Stran:" }, { key: "count", label: "Vseh strani:" }]
 ];
+
+const wide = (value, size) => value.length * size * 0.54;
+
+/* The value in as many lines as it needs, in the largest letters that fit its cell. */
+function fitValue(value, width, height, size){
+  let rows = [];
+  for (; size >= 7; size -= 1) {
+    rows = [];
+    for (const part of String(value).split("\n").map((row) => row.trim()).filter(Boolean)) {
+      let current = "";
+      for (const word of part.split(/\s+/)) {
+        if (current && wide(`${current} ${word}`, size) > width) {
+          rows.push(current);
+          current = word;
+        } else current = current ? `${current} ${word}` : word;
+      }
+      rows.push(current);
+    }
+    if (rows.length * size * 1.25 <= height && rows.every((row) => wide(row, size) <= width)) return { rows, size };
+  }
+  size = 7;
+  const most = Math.max(1, Math.floor(height / (size * 1.25)));
+  const limit = Math.floor(width / (size * 0.54));
+  const cut = rows.slice(0, most).map((row) => row.length > limit ? `${row.slice(0, limit - 1).trimEnd()}…` : row);
+  if (rows.length > most && !cut[most - 1].endsWith("…")) cut[most - 1] = `${cut[most - 1].slice(0, limit - 1).trimEnd()}…`;
+  return { rows: cut, size };
+}
 
 export function sheetDate(date = new Date()){
   const months = ["januar", "februar", "marec", "april", "maj", "junij", "julij", "avgust", "september", "oktober", "november", "december"];
@@ -108,30 +137,38 @@ export function sheetSvg(index, count, meta = {}, paper = paperOf()){
   });
   parts.push(line(x0 + FRAME.outer, FRAME.bottom, x0 + FRAME.right, FRAME.bottom, 2));
   const note = meta.notes?.[index];
-  if (note) parts.push(text(x0 + FRAME.left + 8, FRAME.top + 16, note, { size: 11 }));
+  if (note) parts.push(text(x0 + FRAME.left + 8, FRAME.top + 16, note, { size: 13 }));
   const values = {
-    company: "",
     content: meta.content ?? "Vezalna shema krmilja",
     page: meta.pages?.[index] ?? meta.page ?? "KRMILJE",
     project: meta.project ?? "",
     date: meta.date ?? sheetDate(),
+    phase: meta.phase ?? "",
     number: meta.number ?? "",
-    sheet: index < count ? `${index + 1} / ${count}` : ""
+    sheet: index < count ? String(index + 1) : "",
+    count: index < count ? String(count) : ""
   };
   let left = x0 + FRAME.outer;
   TITLE_CELLS.forEach((cell, position) => {
+    const width = paper.cells[position];
     if (position > 0) parts.push(line(left, FRAME.bottom, left, FRAME.footer));
-    if (cell.key === "company") {
+    if (cell === "logo") {
       const logo = meta.logo ?? LOGO;
-      const height = Math.min(46, (paper.cells[cell.key] - 12) * logo.height / logo.width);
-      const width = height * logo.width / logo.height;
-      parts.push(`<image x="${left + (paper.cells[cell.key] - width) / 2}" y="${FRAME.bottom + 4 + (46 - height) / 2}" width="${width}" height="${height}" href="${logo.href}"/>`);
-      parts.push(text(left + paper.cells[cell.key] / 2, FRAME.bottom + 62, meta.company ?? "T3-TECH storitve, d.o.o.", { size: 11, anchor: "middle" }));
-    } else {
-      parts.push(text(left + 6, FRAME.bottom + 14, cell.label, { size: 9, fill: "#475569" }));
-      parts.push(text(left + paper.cells[cell.key] / 2, FRAME.bottom + 46, values[cell.key], { size: cell.key === "project" ? 15 : 13, anchor: "middle" }));
-    }
-    left += paper.cells[cell.key];
+      const height = Math.min(46, (width - 12) * logo.height / logo.width);
+      const logoWidth = height * logo.width / logo.height;
+      parts.push(`<image x="${left + (width - logoWidth) / 2}" y="${FRAME.bottom + 4 + (46 - height) / 2}" width="${logoWidth}" height="${height}" href="${logo.href}"/>`);
+      const company = fitValue(meta.company ?? "T3-TECH storitve, d.o.o.", width - 8, 14, 11);
+      parts.push(text(left + width / 2, FRAME.bottom + 62, company.rows[0] ?? "", { size: company.size, anchor: "middle" }));
+    } else cell.forEach((field, row) => {
+      const height = (FRAME.footer - FRAME.bottom) / cell.length;
+      const top = FRAME.bottom + row * height;
+      if (row > 0) parts.push(line(left, top, left + width, top));
+      parts.push(text(left + 5, top + 11, field.label, { size: 9, fill: "#475569" }));
+      const { rows, size } = fitValue(values[field.key] ?? "", width - 12, height - 16, field.size ?? 12);
+      const middle = top + 13 + (height - 16) / 2;
+      rows.forEach((value, number) => parts.push(text(left + width / 2, middle + (number - (rows.length - 1) / 2) * size * 1.25 + size * 0.36, value, { size, anchor: "middle" })));
+    });
+    left += width;
   });
   return parts.join("");
 }
